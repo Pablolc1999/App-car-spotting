@@ -1,5 +1,6 @@
 import { CAT, BRANDS, PRESETS, scoreOf, tierOf } from './catalog.js';
-import { prep } from './exif.js';
+import { readMeta, decode, toJpeg } from './exif.js';
+import { openEditor } from './editor.js';
 import { supabaseApi, demoApi, isConfigured } from './api.js';
 
 /* ---------- utilidades ---------- */
@@ -16,6 +17,7 @@ const I = {
   l: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M15 5l-7 7 7 7"/></svg>',
   r: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 5l7 7-7 7"/></svg>',
   star: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3 7h7l-5.6 4.3L18.5 21 12 16.6 5.5 21l2.1-7.7L2 9h7z"/></svg>',
+  pen: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg>',
   x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 5l14 14M19 5L5 19"/></svg>',
 };
 const CAR = `<svg viewBox="0 0 420 150" aria-hidden="true"><ellipse cx="210" cy="132" rx="190" ry="9" fill="#000" opacity=".6"/><path d="M18 112l6-22 40-10c40-8 70-30 112-44 22-6 74-6 104 2 30 9 58 24 86 30l30 8c10 3 10 14 8 24l-4 12z" fill="#1a1a1f" stroke="#ff2020" stroke-width="3" stroke-linejoin="round"/><path d="M150 60c28-14 52-18 86-16l6 26h-120z M254 46c26 4 44 12 62 24l-56 2z" fill="#2c0b0d" stroke="#ff2020" stroke-width="2"/><path d="M24 98h70M300 92l70 6" stroke="#ff2020" stroke-width="2" opacity=".6"/><circle cx="96" cy="112" r="24" fill="#0b0b0d" stroke="#ff2020" stroke-width="3"/><circle cx="96" cy="112" r="10" fill="#ff2020"/><circle cx="322" cy="112" r="24" fill="#0b0b0d" stroke="#ff2020" stroke-width="3"/><circle cx="322" cy="112" r="10" fill="#ff2020"/></svg>`;
@@ -202,7 +204,7 @@ function preview() {
   $('pScore').textContent = s ?? '–'; $('pTier').textContent = tn; $('pBar').style.width = (s || 0) + '%';
 }
 function thumbs() {
-  $('thumbs').innerHTML = draft.photos.map(p => `<div class="th${p === draft.cover ? ' cv' : ''}" data-p="${esc(p)}"><img src="${esc(purl(p))}" alt=""><button type="button" class="st" aria-label="Usar como portada">${I.star}</button><button type="button" class="rm" aria-label="Quitar foto">${I.x}</button></div>`).join('')
+  $('thumbs').innerHTML = draft.photos.map(p => `<div class="th${p === draft.cover ? ' cv' : ''}" data-p="${esc(p)}"><img src="${esc(purl(p))}" alt=""><button type="button" class="st" aria-label="Usar como portada">${I.star}</button><button type="button" class="rm" aria-label="Quitar foto">${I.x}</button><button type="button" class="pe" aria-label="Editar foto">${I.pen}</button></div>`).join('')
     + `<label class="pick">+ Añadir fotos<input type="file" id="fFiles" accept="image/*" multiple></label>`;
 }
 function openForm(c) {
@@ -229,19 +231,35 @@ async function closeForm(saved) {
   const kill = saved ? d.removed : d.newPaths;
   if (kill.length) api.removeFiles(kill).catch(() => {});
 }
+async function uploadBlob(blob) {
+  const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `${me.uid}/${draft.id}/${crypto.randomUUID()}.${ext}`;
+  await api.upload(path, blob);
+  previews[path] = URL.createObjectURL(blob);
+  draft.newPaths.push(path);
+  return path;
+}
 async function addFiles(files) {
   if (!files.length) return;
   busy++; $('btnSave').disabled = true; $('fErr').textContent = '';
-  let n = 0, got = { date: false, gps: false };
+  let n = 0, skipped = 0, got = { date: false, gps: false };
   for (const f of files) {
-    n++; $('upMsg').textContent = `Subiendo foto ${n} de ${files.length}…`;
+    n++;
     try {
-      const { blob, meta } = await prep(f);
-      const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
-      const path = `${me.uid}/${draft.id}/${crypto.randomUUID()}.${ext}`;
-      await api.upload(path, blob);
-      previews[path] = URL.createObjectURL(blob);
-      draft.photos.push(path); draft.newPaths.push(path);
+      const meta = await readMeta(f);            // EXIF del original, antes de editar
+      const bmp = await decode(f);
+      let blob = f;
+      if (bmp) {
+        $('upMsg').textContent = `Editando foto ${n} de ${files.length}…`;
+        const out = await openEditor(bmp, { title: files.length > 1 ? `Foto ${n} de ${files.length}` : 'Editar foto' });
+        bmp.close?.();
+        if (!draft) return;                         // el formulario se cerró mientras se editaba
+        if (!out) { skipped++; continue; }
+        blob = await toJpeg(out);
+      }
+      $('upMsg').textContent = `Subiendo foto ${n} de ${files.length}…`;
+      const path = await uploadBlob(blob);
+      draft.photos.push(path);
       if (!draft.cover) draft.cover = path;
       if (meta.date && !got.date) { got.date = true; $('fDate').value = meta.date; }
       if (meta.lat != null && !got.gps) {
@@ -252,7 +270,24 @@ async function addFiles(files) {
     } catch (e) { $('fErr').textContent = `Foto ${n}: ${e.message}`; }
   }
   const bits = [got.date && 'fecha', got.gps && 'GPS'].filter(Boolean);
-  $('upMsg').textContent = bits.length ? `Leído de la foto: ${bits.join(' y ')}.` : 'Las fotos no traían fecha ni GPS.';
+  $('upMsg').textContent = (bits.length ? `Leído de la foto: ${bits.join(' y ')}.` : 'Las fotos no traían fecha ni GPS.') + (skipped ? ` ${skipped} descartada${skipped > 1 ? 's' : ''}.` : '');
+  busy--; $('btnSave').disabled = busy > 0;
+}
+// Reeditar una foto ya añadida: se sube la versión nueva y la antigua se borra al guardar.
+async function editPhoto(p) {
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = purl(p);
+  try { await img.decode(); } catch (e) { $('fErr').textContent = 'No se pudo abrir la foto para editarla.'; return; }
+  const out = await openEditor(img, { title: 'Editar foto' });
+  if (!out || !draft) return;
+  busy++; $('btnSave').disabled = true; $('upMsg').textContent = 'Subiendo la foto editada…';
+  try {
+    const np = await uploadBlob(await toJpeg(out));
+    draft.photos = draft.photos.map(x => x === p ? np : x);
+    if (draft.cover === p) draft.cover = np;
+    if (draft.newPaths.includes(p)) { draft.newPaths = draft.newPaths.filter(x => x !== p); api.removeFiles([p]).catch(() => {}); }
+    else draft.removed.push(p);
+    thumbs(); $('upMsg').textContent = 'Foto editada.';
+  } catch (e) { $('fErr').textContent = 'No se pudo guardar la edición: ' + e.message; }
   busy--; $('btnSave').disabled = busy > 0;
 }
 async function save(e) {
@@ -366,6 +401,7 @@ $('thumbs').addEventListener('click', e => {
   const th = e.target.closest('.th'); if (!th) return;
   const p = th.dataset.p;
   if (e.target.closest('.st')) { draft.cover = p; thumbs(); }
+  else if (e.target.closest('.pe')) editPhoto(p);
   else if (e.target.closest('.rm')) {
     draft.photos = draft.photos.filter(x => x !== p);
     if (draft.newPaths.includes(p)) { draft.newPaths = draft.newPaths.filter(x => x !== p); api.removeFiles([p]).catch(() => {}); }

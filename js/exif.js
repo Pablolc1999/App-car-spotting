@@ -37,18 +37,22 @@ function tiff(v, t) {
   return r;
 }
 
-// Lee EXIF y reduce la foto a 2000 px en JPEG (la orientación EXIF se aplica al decodificar).
-export async function prep(file) {
-  let meta = {}, blob = file;
-  try { meta = exif(await file.arrayBuffer()); } catch (e) { /* sin EXIF */ }
-  try {
-    const bmp = await createImageBitmap(file);
-    const s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
-    if (b) blob = b;
-  } catch (e) { /* formato que el navegador no decodifica: se sube tal cual */ }
-  return { blob, meta };
+// Fecha y GPS del archivo original (antes de cualquier edición, que borra el EXIF).
+export async function readMeta(file) {
+  try { return exif(await file.arrayBuffer()); } catch (e) { return {}; }
+}
+
+// Decodifica la imagen (aplicando la orientación EXIF). null si el navegador no sabe leerla (p. ej. HEIC).
+export async function decode(file) {
+  try { return await createImageBitmap(file); } catch (e) { return null; }
+}
+
+// Reduce a 2000 px como máximo y codifica en JPEG.
+export async function toJpeg(src) {
+  const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;
+  const s = Math.min(1, 2000 / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
 }

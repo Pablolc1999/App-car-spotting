@@ -1,9 +1,9 @@
 // Service worker de Spotbook: hace la app instalable y permite abrirla sin conexión.
 // Sube VERSION cuando cambies archivos de la app para forzar la actualización.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = `shell-${VERSION}`, FONTS = 'fonts', IMGS = 'photos';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/catalog.js', 'js/exif.js', 'js/config.js',
-  'vendor/supabase-2.119.2.js', 'js/hero3d.js', 'vendor/three-r187.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'vendor/supabase-2.119.2.js', 'js/hero3d.js', 'js/editor.js', 'vendor/three-r187.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const MAX_IMGS = 400;
 
 self.addEventListener('install', e => {
