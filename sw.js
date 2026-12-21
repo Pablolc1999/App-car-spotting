@@ -1,6 +1,6 @@
 // Service worker de Spotbook: hace la app instalable y permite abrirla sin conexión.
 // Sube VERSION cuando cambies archivos de la app para forzar la actualización.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`, FONTS = 'fonts', IMGS = 'photos';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/catalog.js', 'js/exif.js', 'js/config.js',
   'vendor/supabase-2.119.2.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
@@ -23,7 +23,8 @@ self.addEventListener('fetch', e => {
 
   // Archivos de la app: primero red (para recibir cambios), si no hay conexión, caché.
   if (url.origin === location.origin) {
-    e.respondWith(fetch(req).then(res => {
+    // cache: 'no-cache' obliga a preguntar al servidor si hay versión nueva (GitHub Pages deja cachear 10 min).
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(req, copy)); }
       return res;
     }).catch(async () => (await caches.match(req, { ignoreSearch: true })) ||
