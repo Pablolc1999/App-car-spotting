@@ -42,7 +42,8 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     const box = el('div', 'ed-crop'); box.hidden = true;
     ['nw', 'ne', 'sw', 'se'].forEach(k => { const h = el('i', 'h ' + k); h.dataset.h = k; box.append(h); });
     const ring = el('div', 'ed-ring'); ring.hidden = true;
-    stage.append(view, box, ring);
+    const bFit = el('button', 'ed-fit', 'Ajustar'); bFit.type = 'button'; bFit.hidden = true;
+    stage.append(view, box, ring, bFit);
 
     const tools = el('div', 'ed-tools');
     const tbtn = (k, label) => { const b = el('button', 'ed-t', `${ICON[k]}<span>${label}</span>`); b.type = 'button'; b.dataset.t = k; return b; };
@@ -72,16 +73,36 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     document.body.classList.add('ed-open');
 
     // ---- dibujo de la vista
-    let scale = 1; // px de pantalla por px de imagen
+    let scale = 1;                       // px de pantalla por px de imagen, sin zoom
+    let zoom = 1, tx = 0, ty = 0;        // zoom con dos dedos / rueda
+    const eff = () => scale * zoom;      // px de pantalla por px de imagen, con zoom
+    function applyZoom() {
+      const W = cv.width * scale, H = cv.height * scale;
+      const lx = Math.max(0, (W * zoom - W) / 2) + (zoom > 1 ? 60 : 0), ly = Math.max(0, (H * zoom - H) / 2) + (zoom > 1 ? 60 : 0);
+      tx = Math.min(lx, Math.max(-lx, tx)); ty = Math.min(ly, Math.max(-ly, ty));
+      view.style.transform = `translate(${tx}px,${ty}px) scale(${zoom})`;
+      bFit.hidden = zoom <= 1.01;
+      placeCrop(); sizeDot();
+    }
+    // Cambia el zoom manteniendo fijo el punto de imagen que estaba bajo (ax, ay) y lo lleva a (bx, by).
+    function zoomAt(z0, t0, ax, ay, z1, bx, by) {
+      const sr = stage.getBoundingClientRect(), cx = sr.left + sr.width / 2, cy = sr.top + sr.height / 2;
+      const px = (ax - cx - t0[0]) / z0, py = (ay - cy - t0[1]) / z0;
+      zoom = Math.min(8, Math.max(1, z1));
+      tx = bx - cx - zoom * px; ty = by - cy - zoom * py;
+      if (zoom === 1) tx = ty = 0;
+      applyZoom();
+    }
     function fit() {
       const r = stage.getBoundingClientRect();
+      zoom = 1; tx = ty = 0;
       scale = Math.min(r.width / cv.width, r.height / cv.height);
       view.style.width = cv.width * scale + 'px'; view.style.height = cv.height * scale + 'px';
       if (view.width !== cv.width || view.height !== cv.height) { view.width = cv.width; view.height = cv.height; }
-      view.getContext('2d').drawImage(cv, 0, 0);
-      placeCrop(); sizeDot();
+      redraw();
+      applyZoom();
     }
-    const redraw = () => view.getContext('2d').drawImage(cv, 0, 0);
+    function redraw() { const g = view.getContext('2d'); g.clearRect(0, 0, view.width, view.height); g.drawImage(cv, 0, 0); }
     const ro = new ResizeObserver(fit); ro.observe(stage);
 
     function push() { history.push(copy(cv)); if (history.length > UNDO) history.shift(); bUndo.disabled = false; }
@@ -97,7 +118,7 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
       if (t === 'crop') resetCrop();
       stage.dataset.tool = t;
     }
-    function sizeDot() { const d = Math.max(6, size * scale); dot.style.width = dot.style.height = d + 'px'; }
+    function sizeDot() { const d = Math.max(6, size * eff()); dot.style.width = dot.style.height = d + 'px'; }
     range.addEventListener('input', () => { size = +range.value; sizeDot(); });
     colRow.addEventListener('click', e => { const b = e.target.closest('.ed-col'); if (!b) return; color = b.dataset.c; [...colRow.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
     colRow.firstChild.setAttribute('aria-pressed', 'true');
@@ -112,7 +133,7 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     };
 
     // ---- pincel (pixelar / dibujar), coordenadas en px de imagen
-    const toImg = e => { const r = view.getBoundingClientRect(); return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]; };
+    const toImg = e => { const r = view.getBoundingClientRect(), k = r.width / cv.width; return [(e.clientX - r.left) / k, (e.clientY - r.top) / k]; };
     let painting = false, last = null, pix = null;
     function pixelated() {
       const block = Math.max(8, Math.round(Math.max(cv.width, cv.height) / 70));
@@ -138,18 +159,18 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     }
     function showRing(e) {
       if (tool === 'crop') { ring.hidden = true; return; }
-      const r = stage.getBoundingClientRect(), d = size * scale;
+      const r = stage.getBoundingClientRect(), d = size * eff();
       ring.hidden = false; ring.style.width = ring.style.height = d + 'px';
       ring.style.left = e.clientX - r.left - d / 2 + 'px'; ring.style.top = e.clientY - r.top - d / 2 + 'px';
     }
     view.addEventListener('pointerdown', e => {
-      if (tool === 'crop') return;
-      e.preventDefault(); view.setPointerCapture(e.pointerId);
+      if (tool === 'crop' || gesture) return;
+      e.preventDefault(); try { view.setPointerCapture(e.pointerId); } catch (x) { /* */ }
       push(); painting = true; last = toImg(e);
       if (tool === 'pix') pix = pixelated();
       stroke(last, last); showRing(e);
     });
-    view.addEventListener('pointermove', e => { showRing(e); if (!painting) return; const p = toImg(e); stroke(last, p); last = p; });
+    view.addEventListener('pointermove', e => { if (gesture) return; showRing(e); if (!painting) return; const p = toImg(e); stroke(last, p); last = p; });
     const end = () => { painting = false; pix = null; };
     view.addEventListener('pointerup', end); view.addEventListener('pointercancel', end);
     view.addEventListener('pointerleave', () => { if (!painting) ring.hidden = true; });
@@ -167,8 +188,9 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     function placeCrop() {
       if (!crop) return;
       const vr = view.getBoundingClientRect(), sr = stage.getBoundingClientRect();
-      box.style.left = vr.left - sr.left + crop.x * scale + 'px'; box.style.top = vr.top - sr.top + crop.y * scale + 'px';
-      box.style.width = crop.w * scale + 'px'; box.style.height = crop.h * scale + 'px';
+      const k = vr.width / cv.width;
+      box.style.left = vr.left - sr.left + crop.x * k + 'px'; box.style.top = vr.top - sr.top + crop.y * k + 'px';
+      box.style.width = crop.w * k + 'px'; box.style.height = crop.h * k + 'px';
     }
     ratRow.addEventListener('click', e => {
       const b = e.target.closest('.ed-rat'); if (!b) return;
@@ -178,12 +200,13 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
     ratRow.querySelector('.ed-rat').setAttribute('aria-pressed', 'true');
     let drag = null;
     box.addEventListener('pointerdown', e => {
-      e.preventDefault(); box.setPointerCapture(e.pointerId);
+      if (gesture) return;
+      e.preventDefault(); try { box.setPointerCapture(e.pointerId); } catch (x) { /* */ }
       drag = { h: e.target.dataset.h || 'move', x: e.clientX, y: e.clientY, c: { ...crop } };
     });
     box.addEventListener('pointermove', e => {
-      if (!drag) return;
-      const dx = (e.clientX - drag.x) / scale, dy = (e.clientY - drag.y) / scale, c = drag.c, W = cv.width, H = cv.height, m = 40;
+      if (!drag || gesture) return;
+      const dx = (e.clientX - drag.x) / eff(), dy = (e.clientY - drag.y) / eff(), c = drag.c, W = cv.width, H = cv.height, m = 40;
       const r = ratio === -1 ? origRatio : ratio;
       let { x, y, w, h } = c;
       if (drag.h === 'move') {
@@ -214,6 +237,37 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
       cv = c; fit(); resetCrop(); touched = false;
     }
     bApply.onclick = applyCrop;
+
+    // ---- zoom con dos dedos (y rueda del ratón)
+    // Al apoyar el segundo dedo se anula el trazo que hubiera empezado el primero,
+    // para que hacer zoom no pinte ni pixele la foto.
+    const pts = new Map();
+    let gesture = null;
+    const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(b.x - a.x, b.y - a.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; };
+    stage.addEventListener('pointerdown', e => {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size !== 2) return;
+      if (painting) { cv = history.pop(); bUndo.disabled = !history.length; redraw(); painting = false; pix = null; }
+      if (drag) { crop = drag.c; drag = null; placeCrop(); }
+      ring.hidden = true;
+      const g = two();
+      gesture = { ...g, z0: zoom, t0: [tx, ty] };
+    }, true);
+    stage.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!gesture || pts.size < 2) return;
+      const g = two();
+      zoomAt(gesture.z0, gesture.t0, gesture.mx, gesture.my, gesture.z0 * g.d / gesture.d, g.mx, g.my);
+    }, true);
+    const lift = e => { pts.delete(e.pointerId); if (pts.size === 0) gesture = null; };
+    stage.addEventListener('pointerup', lift, true);
+    stage.addEventListener('pointercancel', lift, true);
+    stage.addEventListener('wheel', e => {
+      e.preventDefault();
+      zoomAt(zoom, [tx, ty], e.clientX, e.clientY, zoom * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+    }, { passive: false });
+    bFit.onclick = () => { zoom = 1; tx = ty = 0; applyZoom(); };
 
     // ---- cerrar
     function close(result) {
