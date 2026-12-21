@@ -189,3 +189,6 @@ body.ed-open{overflow:hidden}
 .ac button small{color:var(--mute);font-size:13px;white-space:nowrap}
 .ac button:hover,.ac button[aria-selected=true]{background:#2a2a30}
 .dmsg{margin-right:auto;align-self:center;color:var(--mute);font-size:13px}
+.logo{flex:1 1 0;min-width:0}
+.logo span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.top>.add,.top>.ibtn{flex:none}

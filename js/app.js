@@ -74,7 +74,7 @@ function cardHTML(c) {
     </div>
     <div class="meta"><span>${I.cal}${esc(fmtDate(c.spotted_on))}</span><span>${I.pin}${placeH}</span></div>
     ${c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ''}
-    <div class="acts"><button class="ghost ed" type="button">Editar</button><button class="ghost del" type="button">Borrar</button></div>
+    <div class="acts"><button class="ghost edit" type="button">Editar</button><button class="ghost del" type="button">Borrar</button></div>
   </div></article>`;
 }
 
@@ -471,7 +471,7 @@ feed.addEventListener('click', e => {
   const id = card.dataset.id, tr = card.querySelector('.track');
   const nav = e.target.closest('.nav');
   if (nav) tr.scrollBy({ left: (nav.classList.contains('n') ? 1 : -1) * tr.clientWidth, behavior: 'smooth' });
-  else if (e.target.closest('.ed')) startForm(cars.find(c => c.id === id));
+  else if (e.target.closest('.edit')) startForm(cars.find(c => c.id === id));
   else if (e.target.closest('.del')) askDel(id);
 });
 feed.addEventListener('scroll', e => {
