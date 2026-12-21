@@ -54,10 +54,16 @@
     <div id="gateCar"></div>
     <div id="gLogin">
       <form id="loginForm">
+        <h2 class="gt" id="lTitle">Entrar</h2>
         <label>Email<input id="lEmail" type="email" autocomplete="username" required></label>
-        <label>Contraseña<input id="lPass" type="password" autocomplete="current-password" required></label>
+        <label id="lPassL">Contraseña<input id="lPass" type="password" autocomplete="current-password" minlength="6" required></label>
+        <label id="lPass2L" hidden>Repite la contraseña<input id="lPass2" type="password" autocomplete="new-password"></label>
         <p class="err" id="lErr" role="alert"></p>
         <button class="add sk" type="submit" id="lBtn"><span>Entrar al garaje</span></button>
+        <div class="alt">
+          <button type="button" class="lnk" id="lSwap">¿No tienes cuenta? <b>Crear cuenta</b></button>
+          <button type="button" class="lnk" id="lForgot">¿Olvidaste tu contraseña?</button>
+        </div>
       </form>
     </div>
     <div id="gSetup" hidden>

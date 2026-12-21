@@ -22,6 +22,11 @@ const CAR = `<svg viewBox="0 0 420 150" aria-hidden="true"><ellipse cx="210" cy=
 
 /* ---------- estado ---------- */
 const DEMO = new URLSearchParams(location.search).has('demo');
+// Enlaces de los emails de Supabase: vuelven con el resultado en el fragmento (#...).
+const HASH = new URLSearchParams(location.hash.slice(1));
+const RECOVERY = HASH.get('type') === 'recovery';
+const LINK_ERROR = HASH.get('error_description');
+const REDIRECT = location.origin + location.pathname;
 const api = DEMO ? demoApi() : (isConfigured() && window.supabase ? supabaseApi() : null);
 let me = null;               // {uid, email}
 let cars = [];
@@ -113,26 +118,61 @@ function showGate(mode) {
   $('gate').classList.add('on');
   $('gLogin').hidden = mode !== 'login';
   $('gSetup').hidden = mode !== 'setup';
-  if (mode === 'login') setTimeout(() => $('lEmail').focus(), 50);
+  if (mode === 'login') { setMode('in'); setTimeout(() => $('lEmail').focus(), 50); }
 }
 async function enter(user) {
+  if (me && me.uid === user.uid) return;
   me = user;
   $('gate').classList.remove('on');
   $('who').textContent = (DEMO ? 'Modo demo · ' : '') + (user.email || '');
   try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); if (cars.length) { loaded = true; render(); } } catch (e) { /* */ }
   await load();
 }
+let authMode = 'in';
+const msg = (t, ok) => { $('lErr').textContent = t || ''; $('lErr').classList.toggle('ok', !!ok); };
+function setMode(m) {
+  authMode = m;
+  const up = m === 'up', reset = m === 'reset';
+  $('lTitle').textContent = up ? 'Crear cuenta' : reset ? 'Recuperar contraseña' : 'Entrar';
+  $('lPassL').hidden = reset; $('lPass').required = !reset;
+  $('lPass').autocomplete = up ? 'new-password' : 'current-password';
+  $('lPass').minLength = up ? 8 : 6;
+  $('lPass2L').hidden = !up; $('lPass2').required = up;
+  $('lBtn').querySelector('span').textContent = up ? 'Crear mi garaje' : reset ? 'Enviar enlace' : 'Entrar al garaje';
+  $('lSwap').innerHTML = m === 'in' ? '¿No tienes cuenta? <b>Crear cuenta</b>' : '¿Ya tienes cuenta? <b>Entrar</b>';
+  $('lForgot').hidden = m !== 'in';
+  msg('');
+}
+$('lSwap').onclick = () => setMode(authMode === 'in' ? 'up' : 'in');
+$('lForgot').onclick = () => setMode('reset');
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
-  $('lErr').textContent = ''; $('lBtn').disabled = true;
+  const email = $('lEmail').value.trim(), pass = $('lPass').value;
+  msg(''); $('lBtn').disabled = true;
   try {
-    await api.login($('lEmail').value.trim(), $('lPass').value);
-    const s = await api.session();
-    $('lPass').value = '';
-    if (s) await enter(s);
-  } catch (err) { $('lErr').textContent = err.message; }
+    if (authMode === 'up') {
+      if (pass.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
+      if (pass !== $('lPass2').value) throw new Error('Las contraseñas no coinciden.');
+      const active = await api.signup(email, pass, REDIRECT);
+      $('lPass').value = $('lPass2').value = '';
+      if (active) { const s = await api.session(); if (s) await enter(s); }
+      else { setMode('in'); msg(`Cuenta creada. Te hemos enviado un email a ${email}: abre el enlace para activarla y después entra aquí.`, true); }
+    } else if (authMode === 'reset') {
+      await api.resetPassword(email, REDIRECT);
+      setMode('in'); msg('Si hay una cuenta con ese email, te llegará un enlace para elegir una contraseña nueva.', true);
+    } else {
+      await api.login(email, pass);
+      $('lPass').value = '';
+      const s = await api.session();
+      if (s) await enter(s);
+    }
+  } catch (err) { msg(err.message); }
   $('lBtn').disabled = false;
 });
+function askNewPassword(text) {
+  $('nErr').textContent = text || ''; $('nErr').classList.toggle('ok', !!text);
+  $('nPass').value = ''; $('ovPass').classList.add('on'); $('nPass').focus();
+}
 
 /* ---------- formulario ---------- */
 const F = ['fBrand', 'fModel', 'fCv', 'fDate', 'fPlace', 'fUnits', 'fNotes'];
@@ -345,12 +385,12 @@ $('mOut').onclick = async () => {
   await api.logout(); me = null; cars = []; loaded = false;
   $('feed').innerHTML = ''; showGate('login');
 };
-$('mPass').onclick = () => { toggleMenu(false); $('nErr').textContent = ''; $('nPass').value = ''; $('ovPass').classList.add('on'); $('nPass').focus(); };
+$('mPass').onclick = () => { toggleMenu(false); askNewPassword(''); };
 $('nNo').onclick = () => $('ovPass').classList.remove('on');
 $('passForm').addEventListener('submit', async e => {
   e.preventDefault();
   try { await api.changePassword($('nPass').value); $('ovPass').classList.remove('on'); note('Contraseña cambiada.', true); setTimeout(() => note(''), 4000); }
-  catch (err) { $('nErr').textContent = err.message; }
+  catch (err) { $('nErr').classList.remove('ok'); $('nErr').textContent = err.message; }
 });
 // al volver a la app (p. ej. desde otro dispositivo), refresca
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !draft) load(); });
@@ -361,8 +401,19 @@ if (DEMO) document.body.insertAdjacentHTML('beforeend', '<div class="demo">Modo 
 if (!api) showGate('setup');
 else {
   const s = await api.session();
-  if (s) enter(s); else showGate('login');
-  api.onAuth(u => { if (!u && me) { me = null; showGate('login'); } });
+  if (location.hash.length > 1 && /access_token|error|type=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+  if (s) {
+    await enter(s);
+    if (RECOVERY) askNewPassword('Elige tu nueva contraseña.');
+  } else {
+    showGate('login');
+    if (LINK_ERROR) msg('El enlace no es válido o ha caducado. Pide otro.');
+  }
+  api.onAuth((u, ev) => {
+    if (u && (ev === 'SIGNED_IN' || ev === 'PASSWORD_RECOVERY')) {
+      enter(u).then(() => { if (ev === 'PASSWORD_RECOVERY') askNewPassword('Elige tu nueva contraseña.'); });
+    } else if (!u && me) { me = null; cars = []; loaded = false; $('feed').innerHTML = ''; showGate('login'); }
+  });
 }
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

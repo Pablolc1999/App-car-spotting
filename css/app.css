@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#09090b;--panel:#141418;--panel2:#1c1c21;--line:#2c2c33;--ink:#f4f4f1;--mute:#a0a0aa;--red:#ff2020;--red2:#c40000;--cut:22px}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -131,3 +132,9 @@ textarea{resize:vertical;min-height:70px}
 .menu button{background:none;border:0;text-align:left;min-height:44px;padding:0 10px;font-size:15px}
 .menu button:hover{background:#2a2a30}
 .demo{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));translate:-50% 0;background:#ffd23f;color:#000;font:700 14px/1 Barlow,sans-serif;padding:8px 12px;z-index:9;pointer-events:none}
+.gt{margin:0;font:800 italic 28px/1 "Barlow Condensed",sans-serif}
+.alt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin-top:6px}
+.lnk{background:none;border:0;color:var(--mute);min-height:44px;padding:0;font-size:15px;text-align:left}
+.lnk b{color:var(--ink)}
+.lnk:hover,.lnk:hover b{color:var(--red)}
+.err.ok{color:#a8f0c6}

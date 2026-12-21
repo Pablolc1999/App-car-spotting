@@ -1,6 +1,6 @@
 // Service worker de Spotbook: hace la app instalable y permite abrirla sin conexión.
 // Sube VERSION cuando cambies archivos de la app para forzar la actualización.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `shell-${VERSION}`, FONTS = 'fonts', IMGS = 'photos';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/catalog.js', 'js/exif.js', 'js/config.js',
   'vendor/supabase-2.119.2.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];

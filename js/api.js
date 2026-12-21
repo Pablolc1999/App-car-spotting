@@ -14,7 +14,13 @@ const pick = o => Object.fromEntries(COLS.map(k => [k, o[k] ?? (k === 'photos' ?
 function errMsg(e) {
   const m = e?.message || String(e || 'Error desconocido');
   if (/Invalid login credentials/i.test(m)) return 'Email o contraseña incorrectos.';
-  if (/Email not confirmed/i.test(m)) return 'Este usuario no está confirmado. Confírmalo en el panel de Supabase.';
+  if (/Email not confirmed/i.test(m)) return 'Aún no has confirmado tu email: abre el enlace que te enviamos.';
+  if (/Signups not allowed|signup.*disabled/i.test(m)) return 'El registro está desactivado en Supabase (Authentication → Sign In / Providers).';
+  if (/already registered|already exists/i.test(m)) return 'Ya existe una cuenta con ese email.';
+  if (/Password should be|weak.?password/i.test(m)) return 'Contraseña demasiado débil: usa al menos 8 caracteres.';
+  if (/rate limit|too many/i.test(m)) return 'Demasiados intentos o emails seguidos. Espera unos minutos.';
+  if (/Unable to validate email|invalid.*email/i.test(m)) return 'El email no es válido.';
+  if (/Error sending|sending.*email/i.test(m)) return 'Supabase no pudo enviar el email (revisa el servidor de correo del proyecto).';
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Sin conexión con el servidor.';
   if (/mime type|invalid_mime/i.test(m)) return 'Formato de imagen no admitido (usa JPEG, PNG o WebP).';
   if (/exceeded the maximum allowed size|Payload too large/i.test(m)) return 'La foto supera el tamaño máximo.';
@@ -24,7 +30,7 @@ function errMsg(e) {
 
 export function supabaseApi() {
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
   });
   const store = () => sb.storage.from(BUCKET);
   let urls = {};
@@ -35,8 +41,14 @@ export function supabaseApi() {
   return {
     demo: false,
     async session() { const { data } = await sb.auth.getSession(); return data.session ? { uid: data.session.user.id, email: data.session.user.email } : null; },
-    onAuth(cb) { sb.auth.onAuthStateChange((_ev, s) => cb(s ? { uid: s.user.id, email: s.user.email } : null)); },
+    onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => setTimeout(() => cb(s ? { uid: s.user.id, email: s.user.email } : null, ev), 0)); },
     async login(email, password) { ok(await sb.auth.signInWithPassword({ email, password })); },
+    // Devuelve true si la cuenta queda activa al momento, false si hay que confirmar el email.
+    async signup(email, password, redirect) {
+      const d = ok(await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirect } }));
+      return !!d.session;
+    },
+    async resetPassword(email, redirect) { ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: redirect })); },
     async logout() { await sb.auth.signOut(); urls = {}; saveUrls(); },
     async changePassword(password) { ok(await sb.auth.updateUser({ password })); },
 
@@ -80,6 +92,8 @@ export function demoApi() {
         { id: crypto.randomUUID(), brand: 'Volkswagen', model: 'Golf GTI', cv: 245, spotted_on: '2026-12-01', place: 'A Coruña', lat: null, lon: null, units: 2500000, special: false, classic: false, score: 13, notes: '', photos: [], cover: null, created_at: t(20) },
       ]; },
     async logout() { user = null; },
+    async signup(email) { await this.login(email); return true; },
+    async resetPassword() {},
     async changePassword() {},
     async list() { return rows.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)); },
     async insert(id, car) { const r = { id, ...pick(car), created_at: new Date().toISOString() }; rows.push(r); return r; },
