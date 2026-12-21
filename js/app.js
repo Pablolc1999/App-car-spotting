@@ -1,6 +1,7 @@
 import { CAT, BRANDS, PRESETS, scoreOf, tierOf } from './catalog.js';
 import { readMeta, decode, toJpeg } from './exif.js';
 import { openEditor } from './editor.js';
+import { openViewer } from './viewer.js';
 import { supabaseApi, demoApi, isConfigured } from './api.js';
 
 /* ---------- utilidades ---------- */
@@ -471,6 +472,10 @@ feed.addEventListener('click', e => {
   const id = card.dataset.id, tr = card.querySelector('.track');
   const nav = e.target.closest('.nav');
   if (nav) tr.scrollBy({ left: (nav.classList.contains('n') ? 1 : -1) * tr.clientWidth, behavior: 'smooth' });
+  else if (e.target.tagName === 'IMG' && e.target.parentElement === tr) {
+    const c = cars.find(x => x.id === id), list = [...tr.querySelectorAll('img')];
+    openViewer(list.map(im => im.currentSrc || im.src), list.indexOf(e.target), c ? `${c.brand} ${c.model || ''}`.trim() : '');
+  }
   else if (e.target.closest('.edit')) startForm(cars.find(c => c.id === id));
   else if (e.target.closest('.del')) askDel(id);
 });
