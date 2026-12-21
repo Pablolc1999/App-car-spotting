@@ -131,6 +131,8 @@ async function enter(user) {
   $('who').textContent = (DEMO ? 'Modo demo · ' : '') + (user.email || '');
   try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); if (cars.length) { loaded = true; render(); } } catch (e) { /* */ }
   await load();
+  const d = storedDraft();
+  if (d && hasContent(d) && !draft) { await openForm(null, d); note('Hemos recuperado el spot que tenías a medias.', true); setTimeout(() => note(''), 5000); }
 }
 let authMode = 'in';
 const msg = (t, ok) => { $('lErr').textContent = t || ''; $('lErr').classList.toggle('ok', !!ok); };
@@ -180,10 +182,56 @@ function askNewPassword(text) {
 
 /* ---------- formulario ---------- */
 const F = ['fBrand', 'fModel', 'fCv', 'fDate', 'fPlace', 'fUnits', 'fNotes'];
-function fillModels() {
-  const b = $('fBrand').value.trim().toLowerCase();
-  $('dlModel').innerHTML = CAT.filter(c => !b || c.b.toLowerCase() === b).map(c => `<option value="${esc(c.m)}">${b ? '' : esc(c.b)}</option>`).join('');
+// Autocompletado propio (el <datalist> nativo no funciona bien en muchos móviles).
+const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+let acFor = null, acItems = [], acSel = -1;
+function acSuggest(input) {
+  const q = norm(input.value);
+  if (input.id === 'fBrand') {
+    return BRANDS.filter(b => !q || norm(b).includes(q))
+      .sort((a, b) => norm(b).startsWith(q) - norm(a).startsWith(q))
+      .slice(0, 40).map(b => ({ main: b, sub: `${CAT.filter(c => c.b === b).length} modelos`, pick: () => { $('fBrand').value = b; } }));
+  }
+  const brand = norm($('fBrand').value);
+  const known = BRANDS.some(b => norm(b) === brand);
+  return CAT.filter(c => (!known || norm(c.b) === brand) && (!q || norm(c.m).includes(q) || norm(c.b + ' ' + c.m).includes(q)))
+    .slice(0, 40).map(c => ({ main: known ? c.m : `${c.b} ${c.m}`, sub: `${c.cv} CV · ~${fmtN(c.u)} uds.`, pick: () => { $('fBrand').value = c.b; $('fModel').value = c.m; onModel(); } }));
 }
+function acShow(input) {
+  acFor = input; acItems = acSuggest(input); acSel = -1;
+  const list = $('acList');
+  if (!acItems.length) return acHide();
+  list.innerHTML = acItems.map((it, i) => `<button type="button" role="option" data-i="${i}" tabindex="-1"><b>${esc(it.main)}</b><small>${esc(it.sub)}</small></button>`).join('');
+  input.parentElement.append(list);
+  list.hidden = false; input.setAttribute('aria-expanded', 'true');
+}
+function acHide() {
+  $('acList').hidden = true; acFor?.setAttribute('aria-expanded', 'false'); acFor = null; acItems = []; acSel = -1;
+}
+function acPick(i) {
+  const it = acItems[i]; if (!it) return;
+  const from = acFor; it.pick(); acHide();
+  preview(); if (draft) draft.dirty = true; saveDraftSoon();
+  if (from?.id === 'fBrand') setTimeout(() => $('fModel').focus(), 0);
+}
+for (const id of ['fBrand', 'fModel']) {
+  const inp = $(id);
+  inp.addEventListener('focus', () => acShow(inp));
+  inp.addEventListener('input', () => acShow(inp));
+  inp.addEventListener('blur', () => setTimeout(() => { if (acFor === inp && document.activeElement !== inp) acHide(); }, 150));
+  inp.addEventListener('keydown', e => {
+    if (acFor !== inp || $('acList').hidden) return;
+    const btns = [...$('acList').children];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); acSel = (acSel + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length;
+      btns.forEach((b, k) => b.setAttribute('aria-selected', String(k === acSel))); btns[acSel].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && acSel >= 0) { e.preventDefault(); acPick(acSel); }
+    else if (e.key === 'Escape') { e.stopPropagation(); acHide(); }
+  });
+}
+$('acList').addEventListener('pointerdown', e => e.preventDefault());   // que el input no pierda el foco
+$('acList').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) acPick(+b.dataset.i); });
+
 function catMatch() {
   const b = $('fBrand').value.trim().toLowerCase(), m = $('fModel').value.trim().toLowerCase();
   return CAT.find(c => c.m.toLowerCase() === m && (!b || c.b.toLowerCase() === b));
@@ -203,33 +251,106 @@ function preview() {
   $('prev').style.setProperty('--tc', tc);
   $('pScore').textContent = s ?? '–'; $('pTier').textContent = tn; $('pBar').style.width = (s || 0) + '%';
 }
-function thumbs() {
+function thumbs(changed = true) {
+  if (changed && draft) { draft.dirty = true; saveDraftSoon(); }
   $('thumbs').innerHTML = draft.photos.map(p => `<div class="th${p === draft.cover ? ' cv' : ''}" data-p="${esc(p)}"><img src="${esc(purl(p))}" alt=""><button type="button" class="st" aria-label="Usar como portada">${I.star}</button><button type="button" class="rm" aria-label="Quitar foto">${I.x}</button><button type="button" class="pe" aria-label="Editar foto">${I.pen}</button></div>`).join('')
     + `<label class="pick">+ Añadir fotos<input type="file" id="fFiles" accept="image/*" multiple></label>`;
 }
-function openForm(c) {
-  draft = {
+/* ---------- borradores: el formulario se guarda solo en este dispositivo ---------- */
+const draftKey = () => 'spotbook:draft:' + me?.uid;
+function storedDraft() { try { return JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch (e) { return null; } }
+function collect() {
+  F.forEach(k => draft.v[k] = $(k).value);
+  draft.v.fSpecial = $('fSpecial').checked; draft.v.fClassic = $('fClassic').checked;
+  return draft;
+}
+function saveDraft() {
+  if (!draft || !me) return;
+  try {
+    localStorage.setItem(draftKey(), JSON.stringify({ ...collect(), savedAt: Date.now() }));
+    $('draftMsg').textContent = 'Borrador guardado';
+  } catch (e) { $('draftMsg').textContent = ''; }
+}
+let draftTimer = 0;
+function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); }
+function clearDraft() { try { localStorage.removeItem(draftKey()); } catch (e) { /* */ } }
+const draftName = d => [d.v?.fBrand, d.v?.fModel].filter(Boolean).join(' ') || 'coche sin nombre';
+const hasContent = d => !!d.dirty && !!(d.photos?.length || ['fBrand', 'fModel', 'fCv', 'fPlace', 'fUnits', 'fNotes'].some(k => String(d.v?.[k] ?? '').trim()));
+
+// Diálogo con varios botones; resuelve con la clave del botón pulsado (o null).
+function ask(title, text, buttons) {
+  return new Promise(res => {
+    $('aTitle').textContent = title; $('aText').textContent = text;
+    $('aBtns').innerHTML = buttons.map(([k, label, main]) => main ? `<button class="add sk" type="button" data-k="${k}"><span>${esc(label)}</span></button>` : `<button class="ghost" type="button" data-k="${k}">${esc(label)}</button>`).join('');
+    const done = k => { $('ovAsk').classList.remove('on'); $('aBtns').onclick = null; $('ovAsk').onclick = null; res(k); };
+    $('aBtns').onclick = e => { const b = e.target.closest('button'); if (b) done(b.dataset.k); };
+    $('ovAsk').onclick = e => { if (e.target === $('ovAsk')) done(null); };
+    $('ovAsk').classList.add('on');
+    $('aBtns').querySelector('button')?.focus();
+  });
+}
+async function discardStored(d) {
+  clearDraft();
+  if (d?.newPaths?.length) api.removeFiles(d.newPaths).catch(() => {});
+}
+
+// Abre el formulario para un coche nuevo (c = null) o existente, respetando un borrador pendiente.
+async function startForm(c) {
+  const d = storedDraft();
+  if (d && hasContent(d)) {
+    const same = c ? (!d.isNew && d.id === c.id) : d.isNew;
+    if (same) return openForm(null, d);
+    const k = await ask('Tienes un borrador sin guardar', `${d.isNew ? 'Nuevo spot' : 'Edición'}: ${draftName(d)}. ¿Qué quieres hacer?`,
+      [['cancel', 'Cancelar'], ['drop', 'Descartarlo'], ['keep', 'Seguir con el borrador', true]]);
+    if (k === 'keep') return openForm(null, d);
+    if (k !== 'drop') return;
+    await discardStored(d);
+  } else if (d) clearDraft();
+  openForm(c);
+}
+
+async function openForm(c, restored) {
+  draft = restored || {
     id: c?.id || crypto.randomUUID(), isNew: !c, photos: [...(c?.photos || [])], cover: c?.cover || null, newPaths: [], removed: [],
     lat: c?.lat ?? null, lon: c?.lon ?? null, created_at: c?.created_at,
+    v: c ? { fBrand: c.brand, fModel: c.model, fCv: c.cv, fDate: c.spotted_on, fPlace: c.place, fUnits: c.units, fNotes: c.notes, fSpecial: !!c.special, fClassic: !!c.classic } : { fDate: today() },
   };
-  const v = c ? { fBrand: c.brand, fModel: c.model, fCv: c.cv, fDate: c.spotted_on, fPlace: c.place, fUnits: c.units, fNotes: c.notes } : { fDate: today() };
+  const v = draft.v;
   F.forEach(k => $(k).value = v[k] ?? '');
-  $('fSpecial').checked = !!c?.special; $('fClassic').checked = !!c?.classic;
-  $('fTitle').textContent = c ? 'Editar spot' : 'Nuevo spot';
-  $('catMsg').textContent = 'Elige de la lista para rellenar CV y unidades desde el catálogo.'; $('catMsg').className = 'hint w';
+  $('fSpecial').checked = !!v.fSpecial; $('fClassic').checked = !!v.fClassic;
+  $('fTitle').textContent = draft.isNew ? 'Nuevo spot' : 'Editar spot';
+  $('catMsg').textContent = 'Escribe o elige de la lista para rellenar CV y unidades desde el catálogo.'; $('catMsg').className = 'hint w';
   $('upMsg').textContent = draft.lat != null ? `GPS: ${draft.lat}, ${draft.lon}` : 'Se leen la fecha y el GPS de la foto si los tiene.';
   $('fErr').textContent = '';
-  fillModels(); thumbs(); preview();
+  $('draftMsg').textContent = restored ? 'Borrador recuperado' : '';
+  if (restored) { try { await api.sign(draft.photos); } catch (e) { /* se mostrarán al recargar */ } }
+  thumbs(false); preview();
   $('ov').classList.add('on');
-  setTimeout(() => $('fBrand').focus(), 50);
+  if (!restored) setTimeout(() => $('fBrand').focus(), 50);
 }
-async function closeForm(saved) {
+// how: 'saved' (guardado en la base de datos), 'discard' (descartar) o 'keep' (cerrar y conservar el borrador)
+async function closeForm(how) {
+  acHide();
   $('ov').classList.remove('on');
-  const d = draft; draft = null;
+  const d = draft; draft = null; clearTimeout(draftTimer);
   if (!d) return;
-  // Al cancelar se borran las fotos subidas en esta edición; al guardar, las que se quitaron.
-  const kill = saved ? d.removed : d.newPaths;
+  if (how === 'keep') {
+    draft = d; saveDraft(); draft = null;
+    if (hasContent(d)) { note('Borrador guardado. Lo recuperarás al pulsar "+ Nuevo spot".', true); setTimeout(() => note(''), 5000); }
+    else clearDraft();
+    return;
+  }
+  clearDraft();
+  // Al descartar se borran las fotos subidas en esta edición; al guardar, las que se quitaron.
+  const kill = how === 'saved' ? d.removed : d.newPaths;
   if (kill.length) api.removeFiles(kill).catch(() => {});
+}
+async function discardForm() {
+  if (draft && hasContent(collect())) {
+    const k = await ask('¿Descartar este spot?', 'Se perderán los datos y las fotos que hayas subido en esta edición.', [['no', 'Seguir editando'], ['yes', 'Descartar', true]]);
+    if (k !== 'yes') return;
+  }
+  closeForm('discard');
 }
 async function uploadBlob(blob) {
   const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
@@ -307,7 +428,7 @@ async function save(e) {
   try {
     const row = draft.isNew ? await api.insert(draft.id, car) : await api.update(draft.id, car);
     cars = cars.filter(c => c.id !== row.id).concat(row);
-    await closeForm(true);
+    await closeForm('saved');
     render();
     try { localStorage.setItem(cacheKey(), JSON.stringify(cars)); } catch (x) { /* */ }
     api.sign(row.photos || []).catch(() => {});
@@ -337,7 +458,7 @@ async function doDel() {
 
 /* ---------- eventos ---------- */
 const feed = $('feed');
-$('btnAdd').onclick = () => openForm(null);
+$('btnAdd').onclick = () => startForm(null);
 document.querySelectorAll('.sorts button').forEach(b => b.onclick = () => {
   if (sortK === b.dataset.k) dir = -dir; else { sortK = b.dataset.k; dir = -1; }
   try { localStorage.setItem('spotbook:sort', JSON.stringify({ k: sortK, d: dir })); } catch (e) { /* */ }
@@ -345,12 +466,12 @@ document.querySelectorAll('.sorts button').forEach(b => b.onclick = () => {
 });
 $('q').addEventListener('input', () => { render(); feed.scrollTop = 0; });
 feed.addEventListener('click', e => {
-  if (e.target.closest('[data-new]')) return openForm(null);
+  if (e.target.closest('[data-new]')) return startForm(null);
   const card = e.target.closest('.card'); if (!card) return;
   const id = card.dataset.id, tr = card.querySelector('.track');
   const nav = e.target.closest('.nav');
   if (nav) tr.scrollBy({ left: (nav.classList.contains('n') ? 1 : -1) * tr.clientWidth, behavior: 'smooth' });
-  else if (e.target.closest('.ed')) openForm(cars.find(c => c.id === id));
+  else if (e.target.closest('.ed')) startForm(cars.find(c => c.id === id));
   else if (e.target.closest('.del')) askDel(id);
 });
 feed.addEventListener('scroll', e => {
@@ -374,7 +495,8 @@ addEventListener('keydown', e => {
     if ($('menu').classList.contains('on')) return toggleMenu(false);
     if ($('ovDel').classList.contains('on')) return $('ovDel').classList.remove('on');
     if ($('ovPass').classList.contains('on')) return $('ovPass').classList.remove('on');
-    if (draft) closeForm(false);
+    if ($('ovAsk').classList.contains('on')) return $('ovAsk').click();
+    if (draft) closeForm('keep');
     return;
   }
   if (draft || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
@@ -386,11 +508,13 @@ addEventListener('keydown', e => {
   }
 });
 $('form').addEventListener('submit', save);
-$('btnCancel').onclick = () => closeForm(false);
-$('ov').addEventListener('click', e => { if (e.target === $('ov')) closeForm(false); });
+$('btnCancel').onclick = discardForm;
+$('ov').addEventListener('click', e => { if (e.target === $('ov')) closeForm('keep'); });
+const touch = () => { if (draft) { draft.dirty = true; saveDraftSoon(); } };
+$('form').addEventListener('input', touch);
+$('form').addEventListener('change', touch);
 $('dNo').onclick = () => $('ovDel').classList.remove('on');
 $('dYes').onclick = doDel;
-$('fBrand').addEventListener('input', fillModels);
 $('fModel').addEventListener('change', onModel);
 $('fModel').addEventListener('input', () => { if (catMatch()) onModel(); });
 ['fUnits', 'fSpecial', 'fClassic'].forEach(k => $(k).addEventListener('input', preview));
@@ -410,7 +534,6 @@ $('thumbs').addEventListener('click', e => {
     thumbs();
   }
 });
-$('dlBrand').innerHTML = BRANDS.map(b => `<option value="${esc(b)}"></option>`).join('');
 
 // menú de cuenta
 function toggleMenu(on) { $('menu').classList.toggle('on', on); $('btnMenu').setAttribute('aria-expanded', on); }

@@ -89,8 +89,8 @@
         <div class="thumbs" id="thumbs"></div>
         <p class="hint" id="upMsg">Se leen la fecha y el GPS de la foto si los tiene.</p>
       </div>
-      <label>Marca<input id="fBrand" list="dlBrand" required></label>
-      <label>Modelo<input id="fModel" list="dlModel"></label>
+      <label class="acw">Marca<input id="fBrand" required autocomplete="off" autocapitalize="words" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList"></label>
+      <label class="acw">Modelo<input id="fModel" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList"></label>
       <p class="hint w" id="catMsg">Elige de la lista para rellenar CV y unidades desde el catálogo.</p>
       <label>Potencia (CV)<input id="fCv" type="number" inputmode="numeric" min="0" max="5000"></label>
       <label>Fecha de avistamiento<input id="fDate" type="date"></label>
@@ -106,7 +106,8 @@
     <div class="preview" id="prev"><strong id="pScore">–</strong><div><b id="pTier">Sin datos</b><div class="meter"><i id="pBar" style="width:0"></i></div></div></div>
     <p class="err" id="fErr" role="alert"></p>
     <div class="sfoot">
-      <button class="ghost" type="button" id="btnCancel">Cancelar</button>
+      <span class="dmsg" id="draftMsg" role="status"></span>
+      <button class="ghost" type="button" id="btnCancel">Descartar</button>
       <button class="add sk" type="submit" id="btnSave"><span>Guardar spot</span></button>
     </div>
   </form>
@@ -137,8 +138,16 @@
   </form>
 </div>
 
-<datalist id="dlBrand"></datalist>
-<datalist id="dlModel"></datalist>
+<div class="ac" id="acList" role="listbox" hidden></div>
+
+<!-- Pregunta genérica -->
+<div class="ov confirm" id="ovAsk" role="dialog" aria-modal="true" aria-labelledby="aTitle">
+  <div class="sheet">
+    <h3 id="aTitle"></h3>
+    <p id="aText"></p>
+    <div class="sfoot" id="aBtns"></div>
+  </div>
+</div>
 
 <script src="vendor/supabase-2.119.2.js"></script>
 <script type="module" src="js/app.js"></script>
