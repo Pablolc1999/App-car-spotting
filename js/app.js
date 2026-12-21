@@ -118,6 +118,8 @@ function showGate(mode) {
   $('gate').classList.add('on');
   $('gLogin').hidden = mode !== 'login';
   $('gSetup').hidden = mode !== 'setup';
+  if (mode !== 'login' && mode !== 'setup') return;
+  loadHero();
   if (mode === 'login') { setMode('in'); setTimeout(() => $('lEmail').focus(), 50); }
 }
 async function enter(user) {
@@ -397,6 +399,31 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- arranque ---------- */
 $('gateCar').innerHTML = CAR;
+// Coche 3D (se carga solo cuando se muestra la pantalla de acceso; si falla queda el dibujo plano)
+let hero = null;
+function loadHero() {
+  if (hero) return;
+  hero = import('./hero3d.js').then(m => { const h = m.mountHero($('gateCar')); if (h) $('spinHint').hidden = false; return h; }).catch(() => null);
+}
+// Botón de mostrar/ocultar contraseña
+const EYE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c7 0 11 7 11 7a18 18 0 0 1-3.2 4.1M6.6 6.6C3.4 8.6 1 12 1 12s4 7 11 7c1.9 0 3.6-.5 5-1.3M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+document.querySelectorAll('input[type=password]').forEach(inp => {
+  const wrap = document.createElement('span'); wrap.className = 'pw';
+  inp.replaceWith(wrap); wrap.append(inp);
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'eye'; b.innerHTML = EYE;
+  b.setAttribute('aria-label', 'Mostrar contraseña'); b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => {
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    b.innerHTML = show ? EYE_OFF : EYE;
+    b.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+    b.setAttribute('aria-pressed', String(show));
+    inp.focus();
+  };
+  wrap.append(b);
+});
 if (DEMO) document.body.insertAdjacentHTML('beforeend', '<div class="demo">Modo demo: nada se guarda</div>');
 if (!api) showGate('setup');
 else {

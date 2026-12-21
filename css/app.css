@@ -138,3 +138,13 @@ textarea{resize:vertical;min-height:70px}
 .lnk b{color:var(--ink)}
 .lnk:hover,.lnk:hover b{color:var(--red)}
 .err.ok{color:#a8f0c6}
+#gateCar{height:clamp(190px,34vh,320px);margin:0 -20px;touch-action:pan-y;cursor:grab;display:grid;place-items:center;user-select:none;-webkit-user-select:none}
+#gateCar.grab{cursor:grabbing}
+#gateCar canvas{width:100%!important;height:100%!important;display:block}
+#gateCar>svg{width:100%;max-width:360px}
+.spin{margin:-6px 0 0;text-align:center;color:var(--mute);font-size:13px}
+.pw{position:relative;display:block;margin-top:4px}
+label .pw>input{margin-top:0;padding-right:52px}
+.pw>input{display:block;width:100%;min-height:44px;background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:8px 52px 8px 10px;font-size:16px}
+.eye{position:absolute;right:0;top:0;width:48px;height:100%;min-height:44px;display:grid;place-items:center;background:none;border:0;color:var(--mute)}
+.eye:hover,.eye[aria-pressed=true]{color:var(--red)}
