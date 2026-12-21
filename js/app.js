@@ -1,0 +1,370 @@
+import { CAT, BRANDS, PRESETS, scoreOf, tierOf } from './catalog.js';
+import { prep } from './exif.js';
+import { supabaseApi, demoApi, isConfigured } from './api.js';
+
+/* ---------- utilidades ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const fmtDate = s => { if (!s) return 'Sin fecha'; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const fmtN = n => n ? Number(n).toLocaleString('es-ES') : '?';
+const note = (t, ok) => { $('note').textContent = t || ''; $('note').classList.toggle('ok', !!ok); };
+
+const I = {
+  pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>',
+  cal: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 2h2v2h6V2h2v2h3v18H4V4h3V2zm-1 8v10h12V10H6z"/></svg>',
+  l: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M15 5l-7 7 7 7"/></svg>',
+  r: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 5l7 7-7 7"/></svg>',
+  star: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3 7h7l-5.6 4.3L18.5 21 12 16.6 5.5 21l2.1-7.7L2 9h7z"/></svg>',
+  x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 5l14 14M19 5L5 19"/></svg>',
+};
+const CAR = `<svg viewBox="0 0 420 150" aria-hidden="true"><ellipse cx="210" cy="132" rx="190" ry="9" fill="#000" opacity=".6"/><path d="M18 112l6-22 40-10c40-8 70-30 112-44 22-6 74-6 104 2 30 9 58 24 86 30l30 8c10 3 10 14 8 24l-4 12z" fill="#1a1a1f" stroke="#ff2020" stroke-width="3" stroke-linejoin="round"/><path d="M150 60c28-14 52-18 86-16l6 26h-120z M254 46c26 4 44 12 62 24l-56 2z" fill="#2c0b0d" stroke="#ff2020" stroke-width="2"/><path d="M24 98h70M300 92l70 6" stroke="#ff2020" stroke-width="2" opacity=".6"/><circle cx="96" cy="112" r="24" fill="#0b0b0d" stroke="#ff2020" stroke-width="3"/><circle cx="96" cy="112" r="10" fill="#ff2020"/><circle cx="322" cy="112" r="24" fill="#0b0b0d" stroke="#ff2020" stroke-width="3"/><circle cx="322" cy="112" r="10" fill="#ff2020"/></svg>`;
+
+/* ---------- estado ---------- */
+const DEMO = new URLSearchParams(location.search).has('demo');
+const api = DEMO ? demoApi() : (isConfigured() && window.supabase ? supabaseApi() : null);
+let me = null;               // {uid, email}
+let cars = [];
+let loaded = false;
+let sortK = 'score', dir = -1;
+let draft = null;            // borrador del formulario
+let busy = 0;
+const previews = {};         // ruta → objectURL de fotos recién subidas
+const purl = p => previews[p] || api.url(p);
+const cacheKey = () => 'spotbook:cars:' + me?.uid;
+
+try { const s = JSON.parse(localStorage.getItem('spotbook:sort') || 'null'); if (s) { sortK = s.k; dir = s.d; } } catch (e) { /* */ }
+
+/* ---------- feed ---------- */
+function sorted() {
+  const q = $('q').value.trim().toLowerCase();
+  const list = cars.filter(c => !q || [c.brand, c.model, c.place, c.notes].join(' ').toLowerCase().includes(q));
+  const val = c => sortK === 'score' ? (c.score ?? -1) : sortK === 'cv' ? (+c.cv || -1) : (c.spotted_on || '');
+  return list.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (b.created_at || '').localeCompare(a.created_at || ''); });
+}
+const ordered = c => { const ph = (c.photos || []).slice(); if (c.cover && ph.includes(c.cover)) { ph.splice(ph.indexOf(c.cover), 1); ph.unshift(c.cover); } return ph; };
+
+function cardHTML(c) {
+  const [tn, tc] = tierOf(c.score);
+  const ph = ordered(c);
+  const imgs = ph.length
+    ? ph.map((p, i) => `<img src="${esc(purl(p))}" alt="${esc(c.brand + ' ' + (c.model || ''))}, foto ${i + 1}" loading="lazy" decoding="async">`).join('')
+    : `<div class="noimg">${CAR}</div>`;
+  const place = c.place || (c.lat != null ? `${c.lat}, ${c.lon}` : 'Lugar sin indicar');
+  const placeH = c.lat != null
+    ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(c.lat + ',' + c.lon)}" target="_blank" rel="noopener">${esc(place)}</a>`
+    : esc(place);
+  return `<article class="card" data-id="${esc(c.id)}" style="--tc:${tc}">
+  <header class="ch"><div><small>${esc(c.brand)}</small><h2>${esc(c.model || c.brand)}</h2></div><span class="tier"><span>${esc(tn)}</span></span></header>
+  <div class="gal"><div class="track">${imgs}</div>
+    ${ph.length > 1 ? `<button class="nav p" type="button" aria-label="Foto anterior">${I.l}</button><button class="nav n" type="button" aria-label="Foto siguiente">${I.r}</button><span class="cnt">1 / ${ph.length}</span>` : ''}
+  </div>
+  <div class="info">
+    <div class="stats">
+      <div class="stat"><em>Potencia</em><strong>${c.cv ? esc(c.cv) : '–'}<small>CV</small></strong></div>
+      <div class="stat"><em>Exclusividad</em><strong>${c.score ?? '–'}<small>/100</small></strong><div class="meter"><i style="width:${+c.score || 0}%"></i></div></div>
+      <div class="stat u"><em>Unidades</em><strong>${esc(fmtN(c.units))}</strong></div>
+    </div>
+    <div class="meta"><span>${I.cal}${esc(fmtDate(c.spotted_on))}</span><span>${I.pin}${placeH}</span></div>
+    ${c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ''}
+    <div class="acts"><button class="ghost ed" type="button">Editar</button><button class="ghost del" type="button">Borrar</button></div>
+  </div></article>`;
+}
+
+function render() {
+  const feed = $('feed'), top = feed.scrollTop;
+  if (!loaded) return;
+  const list = sorted();
+  if (!cars.length) {
+    feed.innerHTML = `<div class="empty">${CAR}<h2>Tu garaje está vacío</h2><p>Registra el primer coche que te cruces: fotos, CV, dónde lo viste y cuánto de exclusivo es.</p><button class="add sk" type="button" data-new><span>+ Registrar primer spot</span></button></div>`;
+  } else if (!list.length) {
+    feed.innerHTML = `<div class="empty"><h2>Sin resultados</h2><p>Ningún spot coincide con la búsqueda.</p></div>`;
+  } else feed.innerHTML = list.map(cardHTML).join('');
+  feed.scrollTop = top;
+  const top3 = cars.filter(c => (c.score || 0) >= 70).length;
+  $('tally').textContent = cars.length ? `${cars.length} spot${cars.length > 1 ? 's' : ''} · ${top3} legendario${top3 === 1 ? '' : 's'} o más` : 'Tu garaje de avistamientos';
+  document.querySelectorAll('.sorts button').forEach(b => {
+    const on = b.dataset.k === sortK;
+    b.setAttribute('aria-pressed', on);
+    b.querySelector('i').textContent = on ? (dir < 0 ? '↓' : '↑') : '';
+  });
+}
+
+/* ---------- datos ---------- */
+async function load() {
+  try {
+    const rows = await api.list();
+    await api.sign(rows.flatMap(r => r.photos || []));
+    cars = rows; loaded = true;
+    try { localStorage.setItem(cacheKey(), JSON.stringify(rows)); } catch (e) { /* */ }
+    note('');
+  } catch (e) {
+    if (!loaded) {
+      try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); } catch (x) { cars = []; }
+      loaded = true;
+    }
+    note((e.message || 'Error') + (cars.length ? ' Mostrando la última copia guardada en este dispositivo.' : ''));
+  }
+  render();
+}
+
+/* ---------- acceso ---------- */
+function showGate(mode) {
+  $('gate').classList.add('on');
+  $('gLogin').hidden = mode !== 'login';
+  $('gSetup').hidden = mode !== 'setup';
+  if (mode === 'login') setTimeout(() => $('lEmail').focus(), 50);
+}
+async function enter(user) {
+  me = user;
+  $('gate').classList.remove('on');
+  $('who').textContent = (DEMO ? 'Modo demo · ' : '') + (user.email || '');
+  try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); if (cars.length) { loaded = true; render(); } } catch (e) { /* */ }
+  await load();
+}
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('lErr').textContent = ''; $('lBtn').disabled = true;
+  try {
+    await api.login($('lEmail').value.trim(), $('lPass').value);
+    const s = await api.session();
+    $('lPass').value = '';
+    if (s) await enter(s);
+  } catch (err) { $('lErr').textContent = err.message; }
+  $('lBtn').disabled = false;
+});
+
+/* ---------- formulario ---------- */
+const F = ['fBrand', 'fModel', 'fCv', 'fDate', 'fPlace', 'fUnits', 'fNotes'];
+function fillModels() {
+  const b = $('fBrand').value.trim().toLowerCase();
+  $('dlModel').innerHTML = CAT.filter(c => !b || c.b.toLowerCase() === b).map(c => `<option value="${esc(c.m)}">${b ? '' : esc(c.b)}</option>`).join('');
+}
+function catMatch() {
+  const b = $('fBrand').value.trim().toLowerCase(), m = $('fModel').value.trim().toLowerCase();
+  return CAT.find(c => c.m.toLowerCase() === m && (!b || c.b.toLowerCase() === b));
+}
+function onModel() {
+  const c = catMatch();
+  if (!c) { $('catMsg').textContent = 'Modelo fuera del catálogo: rellena CV y unidades a mano (o usa los atajos).'; $('catMsg').className = 'hint w'; return; }
+  if (!$('fBrand').value.trim()) $('fBrand').value = c.b;
+  $('fCv').value = c.cv; $('fUnits').value = c.u;
+  $('catMsg').textContent = `Rellenado desde el catálogo: ${c.cv} CV, ~${fmtN(c.u)} unidades. Edítalo si conoces el dato exacto.`;
+  $('catMsg').className = 'hint w ok';
+  preview();
+}
+function preview() {
+  const s = scoreOf(+$('fUnits').value, $('fSpecial').checked, $('fClassic').checked);
+  const [tn, tc] = tierOf(s);
+  $('prev').style.setProperty('--tc', tc);
+  $('pScore').textContent = s ?? '–'; $('pTier').textContent = tn; $('pBar').style.width = (s || 0) + '%';
+}
+function thumbs() {
+  $('thumbs').innerHTML = draft.photos.map(p => `<div class="th${p === draft.cover ? ' cv' : ''}" data-p="${esc(p)}"><img src="${esc(purl(p))}" alt=""><button type="button" class="st" aria-label="Usar como portada">${I.star}</button><button type="button" class="rm" aria-label="Quitar foto">${I.x}</button></div>`).join('')
+    + `<label class="pick">+ Añadir fotos<input type="file" id="fFiles" accept="image/*" multiple></label>`;
+}
+function openForm(c) {
+  draft = {
+    id: c?.id || crypto.randomUUID(), isNew: !c, photos: [...(c?.photos || [])], cover: c?.cover || null, newPaths: [], removed: [],
+    lat: c?.lat ?? null, lon: c?.lon ?? null, created_at: c?.created_at,
+  };
+  const v = c ? { fBrand: c.brand, fModel: c.model, fCv: c.cv, fDate: c.spotted_on, fPlace: c.place, fUnits: c.units, fNotes: c.notes } : { fDate: today() };
+  F.forEach(k => $(k).value = v[k] ?? '');
+  $('fSpecial').checked = !!c?.special; $('fClassic').checked = !!c?.classic;
+  $('fTitle').textContent = c ? 'Editar spot' : 'Nuevo spot';
+  $('catMsg').textContent = 'Elige de la lista para rellenar CV y unidades desde el catálogo.'; $('catMsg').className = 'hint w';
+  $('upMsg').textContent = draft.lat != null ? `GPS: ${draft.lat}, ${draft.lon}` : 'Se leen la fecha y el GPS de la foto si los tiene.';
+  $('fErr').textContent = '';
+  fillModels(); thumbs(); preview();
+  $('ov').classList.add('on');
+  setTimeout(() => $('fBrand').focus(), 50);
+}
+async function closeForm(saved) {
+  $('ov').classList.remove('on');
+  const d = draft; draft = null;
+  if (!d) return;
+  // Al cancelar se borran las fotos subidas en esta edición; al guardar, las que se quitaron.
+  const kill = saved ? d.removed : d.newPaths;
+  if (kill.length) api.removeFiles(kill).catch(() => {});
+}
+async function addFiles(files) {
+  if (!files.length) return;
+  busy++; $('btnSave').disabled = true; $('fErr').textContent = '';
+  let n = 0, got = { date: false, gps: false };
+  for (const f of files) {
+    n++; $('upMsg').textContent = `Subiendo foto ${n} de ${files.length}…`;
+    try {
+      const { blob, meta } = await prep(f);
+      const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+      const path = `${me.uid}/${draft.id}/${crypto.randomUUID()}.${ext}`;
+      await api.upload(path, blob);
+      previews[path] = URL.createObjectURL(blob);
+      draft.photos.push(path); draft.newPaths.push(path);
+      if (!draft.cover) draft.cover = path;
+      if (meta.date && !got.date) { got.date = true; $('fDate').value = meta.date; }
+      if (meta.lat != null && !got.gps) {
+        got.gps = true; draft.lat = meta.lat; draft.lon = meta.lon;
+        if (!$('fPlace').value) $('fPlace').value = `${meta.lat}, ${meta.lon}`;
+      }
+      thumbs();
+    } catch (e) { $('fErr').textContent = `Foto ${n}: ${e.message}`; }
+  }
+  const bits = [got.date && 'fecha', got.gps && 'GPS'].filter(Boolean);
+  $('upMsg').textContent = bits.length ? `Leído de la foto: ${bits.join(' y ')}.` : 'Las fotos no traían fecha ni GPS.';
+  busy--; $('btnSave').disabled = busy > 0;
+}
+async function save(e) {
+  e.preventDefault();
+  if (busy || !draft) return;
+  const brand = $('fBrand').value.trim();
+  if (!brand) { $('fBrand').focus(); return; }
+  const units = Math.round(+$('fUnits').value) || null;
+  const car = {
+    brand, model: $('fModel').value.trim() || null, cv: Math.round(+$('fCv').value) || null,
+    spotted_on: $('fDate').value || null, place: $('fPlace').value.trim() || null,
+    lat: draft.lat, lon: draft.lon, units, special: $('fSpecial').checked, classic: $('fClassic').checked,
+    score: scoreOf(units, $('fSpecial').checked, $('fClassic').checked), notes: $('fNotes').value.trim() || null,
+    photos: draft.photos, cover: draft.photos.includes(draft.cover) ? draft.cover : (draft.photos[0] || null),
+  };
+  $('btnSave').disabled = true; $('fErr').textContent = '';
+  try {
+    const row = draft.isNew ? await api.insert(draft.id, car) : await api.update(draft.id, car);
+    cars = cars.filter(c => c.id !== row.id).concat(row);
+    await closeForm(true);
+    render();
+    try { localStorage.setItem(cacheKey(), JSON.stringify(cars)); } catch (x) { /* */ }
+    api.sign(row.photos || []).catch(() => {});
+  } catch (err) { $('fErr').textContent = 'No se pudo guardar: ' + err.message; }
+  $('btnSave').disabled = false;
+}
+
+/* ---------- borrar ---------- */
+let delId = null;
+function askDel(id) {
+  const c = cars.find(x => x.id === id); if (!c) return;
+  delId = id;
+  $('dText').textContent = `${c.brand} ${c.model || ''} · ${fmtDate(c.spotted_on)}. Se borrarán también sus ${c.photos?.length || 0} fotos.`;
+  $('ovDel').classList.add('on'); $('dNo').focus();
+}
+async function doDel() {
+  const c = cars.find(x => x.id === delId);
+  $('ovDel').classList.remove('on');
+  if (!c) return;
+  try {
+    await api.remove(c.id);
+    cars = cars.filter(x => x.id !== c.id); render();
+    try { localStorage.setItem(cacheKey(), JSON.stringify(cars)); } catch (x) { /* */ }
+    api.removeFiles(c.photos || []).catch(() => {});
+  } catch (e) { note('No se pudo borrar: ' + e.message); }
+}
+
+/* ---------- eventos ---------- */
+const feed = $('feed');
+$('btnAdd').onclick = () => openForm(null);
+document.querySelectorAll('.sorts button').forEach(b => b.onclick = () => {
+  if (sortK === b.dataset.k) dir = -dir; else { sortK = b.dataset.k; dir = -1; }
+  try { localStorage.setItem('spotbook:sort', JSON.stringify({ k: sortK, d: dir })); } catch (e) { /* */ }
+  render(); feed.scrollTop = 0;
+});
+$('q').addEventListener('input', () => { render(); feed.scrollTop = 0; });
+feed.addEventListener('click', e => {
+  if (e.target.closest('[data-new]')) return openForm(null);
+  const card = e.target.closest('.card'); if (!card) return;
+  const id = card.dataset.id, tr = card.querySelector('.track');
+  const nav = e.target.closest('.nav');
+  if (nav) tr.scrollBy({ left: (nav.classList.contains('n') ? 1 : -1) * tr.clientWidth, behavior: 'smooth' });
+  else if (e.target.closest('.ed')) openForm(cars.find(c => c.id === id));
+  else if (e.target.closest('.del')) askDel(id);
+});
+feed.addEventListener('scroll', e => {
+  const tr = e.target; if (!tr.classList || !tr.classList.contains('track')) return;
+  const cnt = tr.parentElement.querySelector('.cnt'); if (!cnt) return;
+  cnt.textContent = `${Math.round(tr.scrollLeft / tr.clientWidth) + 1} / ${tr.children.length}`;
+}, true);
+// Si una URL firmada caducó o falló, se pide otra una vez.
+feed.addEventListener('error', async e => {
+  const img = e.target; if (img.tagName !== 'IMG' || img.dataset.retry) return;
+  img.dataset.retry = '1';
+  const card = img.closest('.card'); const c = cars.find(x => x.id === card?.dataset.id); if (!c) return;
+  const p = ordered(c)[[...img.parentElement.children].indexOf(img)];
+  if (!p) return;
+  api.forget(p);
+  await api.sign([p]).catch(() => {});
+  if (api.url(p)) img.src = api.url(p);
+}, true);
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if ($('menu').classList.contains('on')) return toggleMenu(false);
+    if ($('ovDel').classList.contains('on')) return $('ovDel').classList.remove('on');
+    if ($('ovPass').classList.contains('on')) return $('ovPass').classList.remove('on');
+    if (draft) closeForm(false);
+    return;
+  }
+  if (draft || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const r = feed.getBoundingClientRect(), mid = r.top + r.height / 2;
+    const card = [...feed.querySelectorAll('.card')].find(c => { const b = c.getBoundingClientRect(); return b.bottom > mid && b.top < mid; });
+    const tr = card?.querySelector('.track');
+    if (tr) { e.preventDefault(); tr.scrollBy({ left: (e.key === 'ArrowRight' ? 1 : -1) * tr.clientWidth, behavior: 'smooth' }); }
+  }
+});
+$('form').addEventListener('submit', save);
+$('btnCancel').onclick = () => closeForm(false);
+$('ov').addEventListener('click', e => { if (e.target === $('ov')) closeForm(false); });
+$('dNo').onclick = () => $('ovDel').classList.remove('on');
+$('dYes').onclick = doDel;
+$('fBrand').addEventListener('input', fillModels);
+$('fModel').addEventListener('change', onModel);
+$('fModel').addEventListener('input', () => { if (catMatch()) onModel(); });
+['fUnits', 'fSpecial', 'fClassic'].forEach(k => $(k).addEventListener('input', preview));
+$('presets').innerHTML = PRESETS.map(([l, v]) => `<button type="button" data-v="${v}">${l}</button>`).join('');
+$('presets').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('fUnits').value = b.dataset.v; preview(); });
+$('thumbs').addEventListener('change', e => { if (e.target.id === 'fFiles') { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); } });
+$('thumbs').addEventListener('click', e => {
+  const th = e.target.closest('.th'); if (!th) return;
+  const p = th.dataset.p;
+  if (e.target.closest('.st')) { draft.cover = p; thumbs(); }
+  else if (e.target.closest('.rm')) {
+    draft.photos = draft.photos.filter(x => x !== p);
+    if (draft.newPaths.includes(p)) { draft.newPaths = draft.newPaths.filter(x => x !== p); api.removeFiles([p]).catch(() => {}); }
+    else draft.removed.push(p);
+    if (draft.cover === p) draft.cover = draft.photos[0] || null;
+    thumbs();
+  }
+});
+$('dlBrand').innerHTML = BRANDS.map(b => `<option value="${esc(b)}"></option>`).join('');
+
+// menú de cuenta
+function toggleMenu(on) { $('menu').classList.toggle('on', on); $('btnMenu').setAttribute('aria-expanded', on); }
+$('btnMenu').onclick = () => toggleMenu(!$('menu').classList.contains('on'));
+document.addEventListener('click', e => { if (!e.target.closest('#menu,#btnMenu')) toggleMenu(false); });
+$('mRefresh').onclick = () => { toggleMenu(false); load(); };
+$('mOut').onclick = async () => {
+  toggleMenu(false);
+  try { localStorage.removeItem(cacheKey()); } catch (e) { /* */ }
+  await api.logout(); me = null; cars = []; loaded = false;
+  $('feed').innerHTML = ''; showGate('login');
+};
+$('mPass').onclick = () => { toggleMenu(false); $('nErr').textContent = ''; $('nPass').value = ''; $('ovPass').classList.add('on'); $('nPass').focus(); };
+$('nNo').onclick = () => $('ovPass').classList.remove('on');
+$('passForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try { await api.changePassword($('nPass').value); $('ovPass').classList.remove('on'); note('Contraseña cambiada.', true); setTimeout(() => note(''), 4000); }
+  catch (err) { $('nErr').textContent = err.message; }
+});
+// al volver a la app (p. ej. desde otro dispositivo), refresca
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !draft) load(); });
+
+/* ---------- arranque ---------- */
+$('gateCar').innerHTML = CAR;
+if (DEMO) document.body.insertAdjacentHTML('beforeend', '<div class="demo">Modo demo: nada se guarda</div>');
+if (!api) showGate('setup');
+else {
+  const s = await api.session();
+  if (s) enter(s); else showGate('login');
+  api.onAuth(u => { if (!u && me) { me = null; showGate('login'); } });
+}
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
