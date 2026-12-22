@@ -196,7 +196,7 @@ function acSuggest(input) {
   const brand = norm($('fBrand').value);
   const known = BRANDS.some(b => norm(b) === brand);
   return CAT.filter(c => (!known || norm(c.b) === brand) && (!q || norm(c.m).includes(q) || norm(c.b + ' ' + c.m).includes(q)))
-    .slice(0, 40).map(c => ({ main: known ? c.m : `${c.b} ${c.m}`, sub: `${c.cv} CV · ~${fmtN(c.u)} uds.`, pick: () => { $('fBrand').value = c.b; $('fModel').value = c.m; onModel(); } }));
+    .slice(0, 80).map(c => ({ main: known ? c.m : `${c.b} ${c.m}`, sub: `${c.cv} CV · ~${fmtN(c.u)} uds.`, pick: () => { $('fBrand').value = c.b; $('fModel').value = c.m; onModel(); } }));
 }
 function acShow(input) {
   acFor = input; acItems = acSuggest(input); acSel = -1;
