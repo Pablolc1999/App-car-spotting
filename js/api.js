@@ -55,7 +55,6 @@ export function supabaseApi() {
     async logout() { await sb.auth.signOut(); urls = {}; saveUrls(); },
     async changePassword(password) { ok(await sb.auth.updateUser({ password })); },
 
-    // Con amistades, la RLS también deja leer los coches de los amigos: se filtra por dueño.
     async list(uid) { return ok(await sb.from('cars').select('*').eq('user_id', uid).order('created_at', { ascending: false })); },
     async insert(id, car) { return ok(await sb.from('cars').insert({ id, ...pick(car) }).select().single()); },
     async update(id, car) { return ok(await sb.from('cars').update(pick(car)).eq('id', id).select().single()); },
@@ -99,6 +98,8 @@ export function supabaseApi() {
       out.friends.sort((a, b) => a.username.localeCompare(b.username));
       return out;
     },
+    // Coches de un amigo, sin coordenadas GPS (función friend_cars de schema.sql).
+    async friendCars(uid) { return ok(await sb.rpc('friend_cars', { friend: uid })); },
     async requestFriend(uid) { ok(await sb.from('friendships').insert({ addressee: uid })); },
     async acceptFriend(req) { ok(await sb.rpc('accept_friend', { req })); },
     async removeFriend(req) { ok(await sb.from('friendships').delete().eq('id', req)); },
@@ -149,6 +150,10 @@ export function demoApi() {
       const by = id => people.find(p => p.id === id);
       const map = f => ({ req: f.req, uid: f.uid, username: by(f.uid).username });
       return { friends: links.filter(l => l.st === 'ok').map(map), incoming: links.filter(l => l.st === 'in').map(map), outgoing: links.filter(l => l.st === 'out').map(map) };
+    },
+    async friendCars(uid) {
+      const coords = /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/;
+      return (await this.list(uid)).map(({ lat, lon, ...c }) => ({ ...c, place: coords.test(c.place || '') ? null : c.place }));
     },
     async requestFriend(uid) { if (links.some(l => l.uid === uid)) throw new Error('Ya tienes una solicitud o amistad con ese usuario.'); links.push({ req: crypto.randomUUID(), uid, st: 'out' }); },
     async acceptFriend(req) { const l = links.find(x => x.req === req); if (l) l.st = 'ok'; },

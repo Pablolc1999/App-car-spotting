@@ -331,7 +331,7 @@ async function openForm(c, restored) {
   $('fSpecial').checked = !!v.fSpecial; $('fClassic').checked = !!v.fClassic;
   $('fTitle').textContent = draft.isNew ? 'Nuevo spot' : 'Editar spot';
   $('catMsg').textContent = 'Escribe o elige de la lista para rellenar CV y unidades desde el catálogo.'; $('catMsg').className = 'hint w';
-  $('upMsg').textContent = draft.lat != null ? `GPS: ${draft.lat}, ${draft.lon}` : 'Se leen la fecha y el GPS de la foto si los tiene.';
+  $('upMsg').textContent = draft.lat != null ? `GPS: ${draft.lat}, ${draft.lon} (solo lo ves tú).` : 'Se leen la fecha y el GPS de la foto si los tiene. El GPS solo lo ves tú.';
   $('fErr').textContent = '';
   $('draftMsg').textContent = restored ? 'Borrador recuperado' : '';
   if (restored) { try { await api.sign(draft.photos); } catch (e) { /* se mostrarán al recargar */ } }
@@ -380,15 +380,14 @@ async function addFiles(files) {
     try {
       const meta = await readMeta(f);            // EXIF del original, antes de editar
       const bmp = await decode(f);
-      let blob = f;
-      if (bmp) {
-        $('upMsg').textContent = `Editando foto ${n} de ${files.length}…`;
-        const out = await openEditor(bmp, { title: files.length > 1 ? `Foto ${n} de ${files.length}` : 'Editar foto' });
-        bmp.close?.();
-        if (!draft) return;                         // el formulario se cerró mientras se editaba
-        if (!out) { skipped++; continue; }
-        blob = await toJpeg(out);
-      }
+      // Siempre se sube la versión redibujada: así el archivo no conserva el EXIF (GPS incluido).
+      if (!bmp) throw new Error('este navegador no puede abrir ese formato. Prueba con JPEG o PNG.');
+      $('upMsg').textContent = `Editando foto ${n} de ${files.length}…`;
+      const out = await openEditor(bmp, { title: files.length > 1 ? `Foto ${n} de ${files.length}` : 'Editar foto' });
+      bmp.close?.();
+      if (!draft) return;                           // el formulario se cerró mientras se editaba
+      if (!out) { skipped++; continue; }
+      const blob = await toJpeg(out);
       $('upMsg').textContent = `Subiendo foto ${n} de ${files.length}…`;
       const path = await uploadBlob(blob);
       draft.photos.push(path);
@@ -396,13 +395,12 @@ async function addFiles(files) {
       if (meta.date && !got.date) { got.date = true; $('fDate').value = meta.date; }
       if (meta.lat != null && !got.gps) {
         got.gps = true; draft.lat = meta.lat; draft.lon = meta.lon;
-        if (!$('fPlace').value) $('fPlace').value = `${meta.lat}, ${meta.lon}`;
       }
       thumbs();
     } catch (e) { $('fErr').textContent = `Foto ${n}: ${e.message}`; }
   }
   const bits = [got.date && 'fecha', got.gps && 'GPS'].filter(Boolean);
-  $('upMsg').textContent = (bits.length ? `Leído de la foto: ${bits.join(' y ')}.` : 'Las fotos no traían fecha ni GPS.') + (skipped ? ` ${skipped} descartada${skipped > 1 ? 's' : ''}.` : '');
+  $('upMsg').textContent = (bits.length ? `Leído de la foto: ${bits.join(' y ')}.` : 'Las fotos no traían fecha ni GPS.') + (got.gps ? ' El GPS solo lo ves tú; tus amigos verán lo que escribas en Lugar.' : '') + (skipped ? ` ${skipped} descartada${skipped > 1 ? 's' : ''}.` : '');
   busy--; $('btnSave').disabled = busy > 0;
 }
 // Reeditar una foto ya añadida: se sube la versión nueva y la antigua se borra al guardar.
@@ -692,7 +690,7 @@ async function openGarage(f, quiet) {
   $('ovFr').classList.remove('on');
   if (!quiet) note(`Cargando el garaje de @${f.username}…`, true);
   try {
-    const rows = await api.list(f.uid);
+    const rows = await api.friendCars(f.uid);
     await api.sign(rows.flatMap(r => r.photos || []));
     if (quiet && viewing?.uid !== f.uid) return;
     const fresh = viewing?.uid !== f.uid;

@@ -35,7 +35,7 @@ drop trigger if exists cars_touch on public.cars;
 create trigger cars_touch before update on public.cars
 for each row execute function public.touch_updated_at();
 
--- 2. Seguridad por filas: cada usuario solo toca sus coches (los amigos los ven: ver 6)
+-- 2. Seguridad por filas: cada usuario solo ve y toca sus coches (los amigos, ver 6)
 alter table public.cars enable row level security;
 
 drop policy if exists "cars_select_own" on public.cars;
@@ -155,9 +155,25 @@ grant execute on function public.accept_friend(uuid) to authenticated;
 grant execute on function public.is_friend(text) to authenticated;
 
 -- 6. Los amigos pueden VER (no tocar) tus coches y tus fotos ----------------------
+-- Sin coordenadas GPS: los amigos no leen la tabla cars directamente, sino con
+-- friend_cars, que no devuelve lat/lon y oculta el lugar si es solo un par de coordenadas.
 drop policy if exists "cars_select_friends" on public.cars;
-create policy "cars_select_friends" on public.cars for select to authenticated
-  using (public.is_friend(user_id::text));
+
+drop function if exists public.friend_cars(uuid);
+create function public.friend_cars(friend uuid)
+returns table (id uuid, user_id uuid, brand text, model text, cv integer, spotted_on date, place text,
+               units integer, special boolean, classic boolean, score integer, notes text,
+               photos text[], cover text, created_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select c.id, c.user_id, c.brand, c.model, c.cv, c.spotted_on,
+         case when c.place ~ '^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$' then null else c.place end,
+         c.units, c.special, c.classic, c.score, c.notes, c.photos, c.cover, c.created_at
+  from public.cars c
+  where c.user_id = friend and public.is_friend(friend::text)
+  order by c.created_at desc;
+$$;
+revoke execute on function public.friend_cars(uuid) from public, anon;
+grant execute on function public.friend_cars(uuid) to authenticated;
 
 drop policy if exists "photos_select_friends" on storage.objects;
 create policy "photos_select_friends" on storage.objects for select to authenticated
