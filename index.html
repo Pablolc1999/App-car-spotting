@@ -28,6 +28,7 @@
     </button>
     <div class="menu" id="menu">
       <p id="who"></p>
+      <button type="button" id="mUser">Elegir nombre de usuario</button>
       <button type="button" id="mFriends">Amigos<span class="badge" id="mFrN" hidden></span></button>
       <button type="button" id="mRefresh">Recargar datos</button>
       <button type="button" id="mPass">Cambiar contraseña</button>
@@ -148,6 +149,21 @@
     <p class="err" id="frErr" role="alert"></p>
     <div class="sfoot"><button class="ghost" type="button" id="frClose">Cerrar</button></div>
   </div>
+</div>
+
+<!-- Nombre de usuario -->
+<div class="ov confirm" id="ovUser" role="dialog" aria-modal="true" aria-labelledby="uTitle">
+  <form class="sheet" id="userForm" autocomplete="off">
+    <h3 id="uTitle">Nombre de usuario</h3>
+    <p class="hint" id="uText"></p>
+    <label>Nombre de usuario<span class="frin"><i>@</i><input id="uName" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="21" required></span></label>
+    <p class="hint">De 3 a 20 caracteres: letras minúsculas, números, punto o guion bajo.</p>
+    <p class="err" id="uErr" role="alert"></p>
+    <div class="sfoot">
+      <button class="ghost" type="button" id="uNo">Cancelar</button>
+      <button class="add sk" type="submit" id="uBtn"><span>Guardar</span></button>
+    </div>
+  </form>
 </div>
 
 <div class="ac" id="acList" role="listbox" hidden></div>

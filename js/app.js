@@ -141,7 +141,7 @@ async function enter(user) {
   $('who').textContent = (DEMO ? 'Modo demo · ' : '') + (user.email || '');
   try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); if (cars.length) { loaded = true; render(); } } catch (e) { /* */ }
   await load();
-  refreshSocial();
+  nudgeUser();
   const d = storedDraft();
   if (d && hasContent(d) && !draft) { await openForm(null, d); note('Hemos recuperado el spot que tenías a medias.', true); setTimeout(() => note(''), 5000); }
 }
@@ -510,6 +510,7 @@ addEventListener('keydown', e => {
     if ($('ovDel').classList.contains('on')) return $('ovDel').classList.remove('on');
     if ($('ovPass').classList.contains('on')) return $('ovPass').classList.remove('on');
     if ($('ovAsk').classList.contains('on')) return $('ovAsk').click();
+    if ($('ovUser').classList.contains('on')) return $('ovUser').classList.remove('on');
     if ($('ovFr').classList.contains('on')) return $('ovFr').classList.remove('on');
     if (draft) return closeForm('keep');
     if (viewing && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) closeGarage();
@@ -579,10 +580,11 @@ document.addEventListener('visibilitychange', () => {
 function signedOut() {
   me = null; cars = []; loaded = false; viewing = null; profile = undefined;
   social = { friends: [], incoming: [], outgoing: [] }; badge();
-  $('ovFr').classList.remove('on'); $('vbar').hidden = true;
+  $('ovFr').classList.remove('on'); $('ovUser').classList.remove('on'); $('vbar').hidden = true;
   $('feed').innerHTML = ''; showGate('login');
 }
 function badge() {
+  $('mUser').textContent = profile ? `Nombre de usuario: @${profile.username}` : 'Elegir nombre de usuario';
   const n = social.incoming.length;
   $('mFrN').textContent = n || ''; $('mFrN').hidden = !n;
   $('btnMenu').classList.toggle('dot', n > 0);
@@ -607,7 +609,7 @@ async function openFriends() {
   if (err) { $('frBody').innerHTML = ''; return frMsg(err.message); }
   drawFriends();
 }
-function drawFriends(editName) {
+function drawFriends() {
   const B = (a, t, pri) => `<button class="ghost sm${pri ? ' pri' : ''}" type="button" data-a="${a}">${t}</button>`;
   const sec = (title, items, btns, empty) => {
     if (!items.length && !empty) return '';
@@ -615,13 +617,9 @@ function drawFriends(editName) {
       ? `<ul class="frl">${items.map(it => `<li data-req="${esc(it.req)}" data-uid="${esc(it.uid)}" data-name="${esc(it.username)}"><b>@${esc(it.username)}</b><span>${btns}</span></li>`).join('')}</ul>`
       : `<p class="hint">${empty}</p>`);
   };
-  if (!profile || editName) {
-    $('frBody').innerHTML = `<form class="frf" id="frName">
-      <p class="hint">${profile ? 'Tus amigos seguirán siéndolo; solo cambia el nombre con el que te buscan.' : 'Para añadir amigos, elige primero tu nombre de usuario: es lo que tendrán que escribir para encontrarte.'}</p>
-      <label>Nombre de usuario<span class="frin"><i>@</i><input id="frNameI" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(profile?.username || '')}"></span></label>
-      <p class="hint">De 3 a 20 caracteres: letras minúsculas, números, punto o guion bajo.</p>
-      <div class="sfoot">${profile ? B('cancelName', 'Cancelar') : ''}<button class="add sk" type="submit"><span>Guardar</span></button></div></form>`;
-    setTimeout(() => $('frNameI')?.focus(), 50);
+  if (!profile) {
+    $('frBody').innerHTML = `<p class="hint frf">Para añadir amigos, elige primero tu nombre de usuario: es lo que tendrán que escribir para encontrarte. Puedes cambiarlo cuando quieras desde el menú de cuenta.</p>
+      <div class="sfoot"><button class="add sk" type="button" data-a="editName"><span>Elegir nombre de usuario</span></button></div>`;
     return;
   }
   $('frBody').innerHTML = `<p class="frme">Tu usuario: <b>@${esc(profile.username)}</b><button class="lnk" type="button" data-a="editName">Cambiar</button></p>
@@ -646,12 +644,7 @@ async function frRun(fn, okText) {
 }
 $('frBody').addEventListener('submit', e => {
   e.preventDefault();
-  if (e.target.id === 'frName') {
-    const name = cleanName($('frNameI').value);
-    if (!/^[a-z0-9_.]{3,20}$/.test(name)) return frMsg('Nombre no válido: de 3 a 20 letras minúsculas, números, punto o guion bajo.');
-    if (name === profile?.username) return drawFriends();
-    frRun(async () => { profile = await api.setUsername(me.uid, name); }, `Listo: ahora eres @${name}.`);
-  } else if (e.target.id === 'frAdd') {
+  if (e.target.id === 'frAdd') {
     const name = cleanName($('frAddI').value);
     if (!name) return;
     if (name === profile.username) return frMsg('Ese eres tú.');
@@ -670,8 +663,7 @@ $('frBody').addEventListener('click', async e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const li = b.closest('li'), it = li && { req: li.dataset.req, uid: li.dataset.uid, username: li.dataset.name };
   switch (b.dataset.a) {
-    case 'editName': return drawFriends(true);
-    case 'cancelName': return drawFriends();
+    case 'editName': return openUser();
     case 'accept': return frRun(() => api.acceptFriend(it.req), `Ahora tú y @${it.username} podéis ver vuestros garajes.`);
     case 'reject': return frRun(() => api.removeFriend(it.req));
     case 'cancel': return frRun(() => api.removeFriend(it.req));
@@ -685,6 +677,50 @@ $('frBody').addEventListener('click', async e => {
 $('frClose').onclick = () => $('ovFr').classList.remove('on');
 $('ovFr').addEventListener('click', e => { if (e.target === $('ovFr')) $('ovFr').classList.remove('on'); });
 $('mFriends').onclick = openFriends;
+
+// Nombre de usuario: se elige y se cambia desde el menú de cuenta (y desde Amigos).
+const uMsg = (t, ok) => { $('uErr').textContent = t || ''; $('uErr').classList.toggle('ok', !!ok); };
+async function openUser() {
+  toggleMenu(false); uMsg('');
+  $('uText').textContent = 'Cargando…'; $('uName').value = ''; $('uBtn').disabled = true;
+  $('ovUser').classList.add('on');
+  const err = await refreshSocial();
+  if (err) { $('uText').textContent = ''; return uMsg(err.message); }
+  $('uBtn').disabled = false;
+  $('uText').textContent = profile
+    ? 'Tus amigos seguirán siéndolo; solo cambia el nombre con el que te buscan.'
+    : 'Es lo que tendrán que escribir tus amigos para encontrarte. Podrás cambiarlo cuando quieras.';
+  $('uName').value = profile?.username || '';
+  setTimeout(() => $('uName').focus(), 50);
+}
+$('userForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = cleanName($('uName').value);
+  if (!/^[a-z0-9_.]{3,20}$/.test(name)) return uMsg('Nombre no válido: de 3 a 20 letras minúsculas, números, punto o guion bajo.');
+  if (name === profile?.username) { $('ovUser').classList.remove('on'); return; }
+  uMsg(''); $('uBtn').disabled = true;
+  try {
+    profile = await api.setUsername(me.uid, name);
+    try { localStorage.removeItem('spotbook:askUser:' + me.uid); } catch (x) { /* */ }
+    await refreshSocial();
+    $('ovUser').classList.remove('on');
+    if ($('ovFr').classList.contains('on')) { drawFriends(); frMsg(`Listo: ahora eres @${name}.`, true); }
+    else { note(`Listo: ahora eres @${name}.`, true); setTimeout(() => note(''), 4000); }
+  } catch (err) { uMsg(err.message); }
+  $('uBtn').disabled = false;
+});
+$('uNo').onclick = () => $('ovUser').classList.remove('on');
+$('ovUser').addEventListener('click', e => { if (e.target === $('ovUser')) $('ovUser').classList.remove('on'); });
+$('mUser').onclick = openUser;
+// Cuentas sin nombre de usuario (p. ej. creadas antes de existir los amigos): aviso una vez por dispositivo.
+async function nudgeUser() {
+  const err = await refreshSocial();
+  if (err || profile || draft) return;
+  const k = 'spotbook:askUser:' + me.uid;
+  try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch (x) { return; }
+  note('Elige tu nombre de usuario en el menú de cuenta (arriba a la derecha) para que tus amigos puedan encontrarte.', true);
+  setTimeout(() => note(''), 9000);
+}
 
 async function openGarage(f, quiet) {
   $('ovFr').classList.remove('on');

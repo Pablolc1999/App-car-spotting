@@ -31,7 +31,7 @@ Edita [`js/config.js`](js/config.js) y pon tu URL y tu clave `anon`/`publishable
 - **Android (Chrome)**: menú ⋮ → *Instalar app* o *Añadir a pantalla de inicio*.
 
 ## Amigos
-Cada usuario elige un nombre de usuario (menú de cuenta → **Amigos**) y añade a otros escribiendo el suyo exacto. Cuando el otro acepta la solicitud, los dos pueden ver el garaje y las fotos del otro, sin poder editarlos ni borrarlos. Los amigos **no reciben las coordenadas GPS** (solo lo escrito en *Lugar*), y las fotos se suben siempre redibujadas, sin los datos EXIF del archivo original. Nadie puede ver la lista de usuarios: para encontrar a alguien hay que saber su nombre.
+Cada usuario elige un nombre de usuario en el menú de cuenta (**Elegir nombre de usuario**; se puede cambiar cuando quiera) y añade a otros escribiendo el suyo exacto. Cuando el otro acepta la solicitud, los dos pueden ver el garaje y las fotos del otro, sin poder editarlos ni borrarlos. Los amigos **no reciben las coordenadas GPS** (solo lo escrito en *Lugar*), y las fotos se suben siempre redibujadas, sin los datos EXIF del archivo original. Nadie puede ver la lista de usuarios: para encontrar a alguien hay que saber su nombre.
 
 Si tu proyecto de Supabase es anterior a esta función, vuelve a ejecutar [`supabase/schema.sql`](supabase/schema.sql) entero en el **SQL Editor**: añade las tablas `profiles` y `friendships` y las políticas nuevas sin tocar tus datos.
 
