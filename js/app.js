@@ -35,6 +35,7 @@ let me = null;               // {uid, email}
 let cars = [];
 let loaded = false;
 let sortK = 'score', dir = -1;
+let brandK = '';             // marca filtrada (normalizada) · '' = todas
 let draft = null;            // borrador del formulario
 let busy = 0;
 let viewing = null;          // {uid, username, cars} mientras miras el garaje de un amigo
@@ -50,7 +51,7 @@ try { const s = JSON.parse(localStorage.getItem('spotbook:sort') || 'null'); if 
 /* ---------- feed ---------- */
 function sorted() {
   const q = $('q').value.trim().toLowerCase();
-  const list = shown().filter(c => !q || [c.brand, c.model, c.place, c.notes].join(' ').toLowerCase().includes(q));
+  const list = shown().filter(c => (!brandK || norm(c.brand) === brandK) && (!q || [c.brand, c.model, c.place, c.notes].join(' ').toLowerCase().includes(q)));
   const val = c => sortK === 'score' ? (c.score ?? -1) : sortK === 'cv' ? (+c.cv || -1) : (c.spotted_on || '');
   return list.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (b.created_at || '').localeCompare(a.created_at || ''); });
 }
@@ -83,10 +84,26 @@ function cardHTML(c) {
   </div></article>`;
 }
 
+// Desplegable con las marcas del garaje que se está viendo y cuántos spots hay de cada una.
+function drawBrands(all) {
+  const by = new Map();
+  for (const c of all) { const k = norm(c.brand), b = by.get(k); if (b) b.n++; else by.set(k, { name: c.brand, n: 1 }); }
+  if (!by.has(brandK)) brandK = '';               // p. ej. se borró el último coche de esa marca
+  const sel = $('brandF');
+  const html = `<option value="">Todas las marcas</option>` + [...by].sort((a, b) => a[1].name.localeCompare(b[1].name, 'es'))
+    .map(([k, b]) => `<option value="${esc(k)}">${esc(b.name)} (${b.n})</option>`).join('');
+  if (sel._html !== html) { sel._html = html; sel.innerHTML = html; }   // no rehacerlo si está abierto y nada cambió
+  sel.value = brandK;
+  sel.hidden = by.size < 2;
+  sel.classList.toggle('on', !!brandK);
+}
+
 function render() {
   const feed = $('feed'), top = feed.scrollTop;
   if (!loaded) return;
-  const all = shown(), list = sorted();
+  const all = shown();
+  drawBrands(all);
+  const list = sorted();
   $('vbar').hidden = !viewing;
   if (viewing) $('vbarT').textContent = `Garaje de @${viewing.username}`;
   if (!all.length && viewing) {
@@ -94,7 +111,7 @@ function render() {
   } else if (!all.length) {
     feed.innerHTML = `<div class="empty">${CAR}<h2>Tu garaje está vacío</h2><p>Registra el primer coche que te cruces: fotos, CV, dónde lo viste y cuánto de exclusivo es.</p><button class="add sk" type="button" data-new><span>+ Registrar primer spot</span></button></div>`;
   } else if (!list.length) {
-    feed.innerHTML = `<div class="empty"><h2>Sin resultados</h2><p>Ningún spot coincide con la búsqueda.</p></div>`;
+    feed.innerHTML = `<div class="empty"><h2>Sin resultados</h2><p>Ningún spot${brandK ? ' de esta marca' : ''} coincide con la búsqueda.</p></div>`;
   } else feed.innerHTML = list.map(cardHTML).join('');
   feed.scrollTop = top;
   const top3 = all.filter(c => (c.score || 0) >= 70).length;
@@ -438,6 +455,7 @@ async function save(e) {
     const row = draft.isNew ? await api.insert(draft.id, car) : await api.update(draft.id, car);
     cars = cars.filter(c => c.id !== row.id).concat(row);
     await closeForm('saved');
+    if (brandK && norm(row.brand) !== brandK) brandK = '';   // que el coche guardado no quede oculto
     render();
     try { localStorage.setItem(cacheKey(), JSON.stringify(cars)); } catch (x) { /* */ }
     api.sign(row.photos || []).catch(() => {});
@@ -473,6 +491,7 @@ document.querySelectorAll('.sorts button').forEach(b => b.onclick = () => {
   try { localStorage.setItem('spotbook:sort', JSON.stringify({ k: sortK, d: dir })); } catch (e) { /* */ }
   render(); feed.scrollTop = 0;
 });
+$('brandF').addEventListener('change', e => { brandK = e.target.value; render(); feed.scrollTop = 0; });
 $('q').addEventListener('input', () => { render(); feed.scrollTop = 0; });
 feed.addEventListener('click', e => {
   if (e.target.closest('[data-new]')) return startForm(null);
@@ -578,7 +597,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- amigos ---------- */
 function signedOut() {
-  me = null; cars = []; loaded = false; viewing = null; profile = undefined;
+  me = null; cars = []; loaded = false; viewing = null; profile = undefined; brandK = '';
   social = { friends: [], incoming: [], outgoing: [] }; badge();
   $('ovFr').classList.remove('on'); $('ovUser').classList.remove('on'); $('vbar').hidden = true;
   $('feed').innerHTML = ''; showGate('login');
@@ -732,14 +751,14 @@ async function openGarage(f, quiet) {
     const fresh = viewing?.uid !== f.uid;
     viewing = { uid: f.uid, username: f.username, cars: rows };
     note('');
-    if (fresh) $('q').value = '';
+    if (fresh) { $('q').value = ''; brandK = ''; }
     render();
     if (fresh) feed.scrollTop = 0;
   } catch (e) { note('No se pudo abrir el garaje: ' + e.message); }
 }
 function closeGarage() {
   if (!viewing) return;
-  viewing = null; $('q').value = ''; render(); feed.scrollTop = 0;
+  viewing = null; $('q').value = ''; brandK = ''; render(); feed.scrollTop = 0;
 }
 $('vBack').onclick = closeGarage;
 
