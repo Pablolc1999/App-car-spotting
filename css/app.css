@@ -214,3 +214,30 @@ body.vw-open{overflow:hidden}
 .vw.zoomed .vw-nav{display:none}
 @media (hover:none){.vw-nav{display:none}}
 @media (prefers-reduced-motion:reduce){.vw,.vw-strip{animation:none!important;transition:none!important}}
+/* amigos */
+.ibtn{position:relative}
+.ibtn.dot::after{content:"";position:absolute;top:5px;right:5px;width:10px;height:10px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px #000}
+.menu button{display:flex;align-items:center}
+.badge{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;margin-left:8px;background:var(--red);color:#fff;border-radius:11px;font:700 13px/1 Barlow,sans-serif}
+.vbar{display:flex;align-items:center;gap:10px;margin-top:12px;padding:6px max(16px,env(safe-area-inset-right)) 6px max(16px,env(safe-area-inset-left));background:var(--panel2);border-left:5px solid var(--red)}
+.vbar span{flex:1;font:700 italic 22px/1.1 "Barlow Condensed",sans-serif;overflow-wrap:anywhere}
+.frme{margin:0 0 12px;color:var(--mute)}
+.frme b{color:var(--ink)}
+.frme .lnk{min-height:32px;margin-left:6px;text-decoration:underline}
+.frf{margin:0}
+.frf .hint{margin:0 0 10px}
+.frf label+.hint{margin:6px 0 0}
+.frin{display:flex;align-items:center;gap:8px;margin-top:4px}
+.frin i{font-style:normal;color:var(--mute);font-size:18px}
+.frin input{flex:1;min-height:44px;background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:8px 10px;font-size:16px}
+#ovFr h4{margin:18px 0 4px;font:700 italic 21px/1 "Barlow Condensed",sans-serif}
+#ovFr h4 small{color:var(--red);font-size:17px;margin-left:4px}
+.frl{list-style:none;margin:0;padding:0}
+.frl li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 0;border-top:1px solid var(--line)}
+.frl b{flex:1 1 140px;overflow-wrap:anywhere;font-weight:600}
+.frl span{display:flex;gap:6px}
+.ghost.sm{min-height:40px;padding:0 12px;font-size:14px}
+.ghost.pri{border-color:var(--red);background:var(--red);color:#fff}
+.ghost.pri:hover{background:#ff3b3b}
+#frErr:empty{display:none}
+#frErr{margin-top:12px}

@@ -93,20 +93,31 @@ export function openEditor(src, { title = 'Editar foto' } = {}) {
       if (zoom === 1) tx = ty = 0;
       applyZoom();
     }
-    function fit() {
+    // Recalcula la escala base. Con keep=true conserva el zoom y el encuadre: al cambiar de
+    // herramienta cambia la altura de las opciones y, con ella, el hueco de la foto.
+    function layout(keep) {
       const r = stage.getBoundingClientRect();
-      zoom = 1; tx = ty = 0;
+      if (!r.width || !r.height) return;
+      const prev = scale;
       scale = Math.min(r.width / cv.width, r.height / cv.height);
+      if (keep && prev) { tx *= scale / prev; ty *= scale / prev; } else { zoom = 1; tx = ty = 0; }
       view.style.width = cv.width * scale + 'px'; view.style.height = cv.height * scale + 'px';
       if (view.width !== cv.width || view.height !== cv.height) { view.width = cv.width; view.height = cv.height; }
       redraw();
       applyZoom();
     }
+    const fit = () => layout(false);
     function redraw() { const g = view.getContext('2d'); g.clearRect(0, 0, view.width, view.height); g.drawImage(cv, 0, 0); }
-    const ro = new ResizeObserver(fit); ro.observe(stage);
+    const ro = new ResizeObserver(() => layout(true)); ro.observe(stage);
 
     function push() { history.push(copy(cv)); if (history.length > UNDO) history.shift(); bUndo.disabled = false; }
-    function undo() { if (!history.length) return; cv = history.pop(); bUndo.disabled = !history.length; if (tool === 'crop') resetCrop(); fit(); }
+    function undo() {
+      if (!history.length) return;
+      const same = history[history.length - 1].width === cv.width && history[history.length - 1].height === cv.height;
+      cv = history.pop(); bUndo.disabled = !history.length;
+      if (same) redraw(); else fit();      // deshacer un trazo no quita el zoom
+      if (tool === 'crop') resetCrop();
+    }
     bUndo.disabled = true;
 
     // ---- herramientas

@@ -37,6 +37,10 @@ let loaded = false;
 let sortK = 'score', dir = -1;
 let draft = null;            // borrador del formulario
 let busy = 0;
+let viewing = null;          // {uid, username, cars} mientras miras el garaje de un amigo
+let profile;                 // undefined = sin cargar · null = aún sin nombre de usuario · {id, username}
+let social = { friends: [], incoming: [], outgoing: [] };
+const shown = () => viewing ? viewing.cars : cars;
 const previews = {};         // ruta → objectURL de fotos recién subidas
 const purl = p => previews[p] || api.url(p);
 const cacheKey = () => 'spotbook:cars:' + me?.uid;
@@ -46,7 +50,7 @@ try { const s = JSON.parse(localStorage.getItem('spotbook:sort') || 'null'); if 
 /* ---------- feed ---------- */
 function sorted() {
   const q = $('q').value.trim().toLowerCase();
-  const list = cars.filter(c => !q || [c.brand, c.model, c.place, c.notes].join(' ').toLowerCase().includes(q));
+  const list = shown().filter(c => !q || [c.brand, c.model, c.place, c.notes].join(' ').toLowerCase().includes(q));
   const val = c => sortK === 'score' ? (c.score ?? -1) : sortK === 'cv' ? (+c.cv || -1) : (c.spotted_on || '');
   return list.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir || (b.created_at || '').localeCompare(a.created_at || ''); });
 }
@@ -75,22 +79,27 @@ function cardHTML(c) {
     </div>
     <div class="meta"><span>${I.cal}${esc(fmtDate(c.spotted_on))}</span><span>${I.pin}${placeH}</span></div>
     ${c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ''}
-    <div class="acts"><button class="ghost edit" type="button">Editar</button><button class="ghost del" type="button">Borrar</button></div>
+    ${viewing ? '' : '<div class="acts"><button class="ghost edit" type="button">Editar</button><button class="ghost del" type="button">Borrar</button></div>'}
   </div></article>`;
 }
 
 function render() {
   const feed = $('feed'), top = feed.scrollTop;
   if (!loaded) return;
-  const list = sorted();
-  if (!cars.length) {
+  const all = shown(), list = sorted();
+  $('vbar').hidden = !viewing;
+  if (viewing) $('vbarT').textContent = `Garaje de @${viewing.username}`;
+  if (!all.length && viewing) {
+    feed.innerHTML = `<div class="empty">${CAR}<h2>Garaje vacío</h2><p>@${esc(viewing.username)} aún no ha registrado ningún spot.</p></div>`;
+  } else if (!all.length) {
     feed.innerHTML = `<div class="empty">${CAR}<h2>Tu garaje está vacío</h2><p>Registra el primer coche que te cruces: fotos, CV, dónde lo viste y cuánto de exclusivo es.</p><button class="add sk" type="button" data-new><span>+ Registrar primer spot</span></button></div>`;
   } else if (!list.length) {
     feed.innerHTML = `<div class="empty"><h2>Sin resultados</h2><p>Ningún spot coincide con la búsqueda.</p></div>`;
   } else feed.innerHTML = list.map(cardHTML).join('');
   feed.scrollTop = top;
-  const top3 = cars.filter(c => (c.score || 0) >= 70).length;
-  $('tally').textContent = cars.length ? `${cars.length} spot${cars.length > 1 ? 's' : ''} · ${top3} legendario${top3 === 1 ? '' : 's'} o más` : 'Tu garaje de avistamientos';
+  const top3 = all.filter(c => (c.score || 0) >= 70).length;
+  const sum = `${all.length} spot${all.length === 1 ? '' : 's'} · ${top3} legendario${top3 === 1 ? '' : 's'} o más`;
+  $('tally').textContent = viewing || all.length ? sum : 'Tu garaje de avistamientos';
   document.querySelectorAll('.sorts button').forEach(b => {
     const on = b.dataset.k === sortK;
     b.setAttribute('aria-pressed', on);
@@ -101,7 +110,7 @@ function render() {
 /* ---------- datos ---------- */
 async function load() {
   try {
-    const rows = await api.list();
+    const rows = await api.list(me.uid);
     await api.sign(rows.flatMap(r => r.photos || []));
     cars = rows; loaded = true;
     try { localStorage.setItem(cacheKey(), JSON.stringify(rows)); } catch (e) { /* */ }
@@ -132,6 +141,7 @@ async function enter(user) {
   $('who').textContent = (DEMO ? 'Modo demo · ' : '') + (user.email || '');
   try { cars = JSON.parse(localStorage.getItem(cacheKey()) || '[]'); if (cars.length) { loaded = true; render(); } } catch (e) { /* */ }
   await load();
+  refreshSocial();
   const d = storedDraft();
   if (d && hasContent(d) && !draft) { await openForm(null, d); note('Hemos recuperado el spot que tenías a medias.', true); setTimeout(() => note(''), 5000); }
 }
@@ -459,7 +469,7 @@ async function doDel() {
 
 /* ---------- eventos ---------- */
 const feed = $('feed');
-$('btnAdd').onclick = () => startForm(null);
+$('btnAdd').onclick = () => { closeGarage(); startForm(null); };
 document.querySelectorAll('.sorts button').forEach(b => b.onclick = () => {
   if (sortK === b.dataset.k) dir = -dir; else { sortK = b.dataset.k; dir = -1; }
   try { localStorage.setItem('spotbook:sort', JSON.stringify({ k: sortK, d: dir })); } catch (e) { /* */ }
@@ -473,9 +483,10 @@ feed.addEventListener('click', e => {
   const nav = e.target.closest('.nav');
   if (nav) tr.scrollBy({ left: (nav.classList.contains('n') ? 1 : -1) * tr.clientWidth, behavior: 'smooth' });
   else if (e.target.tagName === 'IMG' && e.target.parentElement === tr) {
-    const c = cars.find(x => x.id === id), list = [...tr.querySelectorAll('img')];
+    const c = shown().find(x => x.id === id), list = [...tr.querySelectorAll('img')];
     openViewer(list.map(im => im.currentSrc || im.src), list.indexOf(e.target), c ? `${c.brand} ${c.model || ''}`.trim() : '');
   }
+  else if (viewing) return;
   else if (e.target.closest('.edit')) startForm(cars.find(c => c.id === id));
   else if (e.target.closest('.del')) askDel(id);
 });
@@ -488,7 +499,7 @@ feed.addEventListener('scroll', e => {
 feed.addEventListener('error', async e => {
   const img = e.target; if (img.tagName !== 'IMG' || img.dataset.retry) return;
   img.dataset.retry = '1';
-  const card = img.closest('.card'); const c = cars.find(x => x.id === card?.dataset.id); if (!c) return;
+  const card = img.closest('.card'); const c = shown().find(x => x.id === card?.dataset.id); if (!c) return;
   const p = ordered(c)[[...img.parentElement.children].indexOf(img)];
   if (!p) return;
   api.forget(p);
@@ -501,7 +512,9 @@ addEventListener('keydown', e => {
     if ($('ovDel').classList.contains('on')) return $('ovDel').classList.remove('on');
     if ($('ovPass').classList.contains('on')) return $('ovPass').classList.remove('on');
     if ($('ovAsk').classList.contains('on')) return $('ovAsk').click();
-    if (draft) closeForm('keep');
+    if ($('ovFr').classList.contains('on')) return $('ovFr').classList.remove('on');
+    if (draft) return closeForm('keep');
+    if (viewing && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) closeGarage();
     return;
   }
   if (draft || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
@@ -548,8 +561,7 @@ $('mRefresh').onclick = () => { toggleMenu(false); load(); };
 $('mOut').onclick = async () => {
   toggleMenu(false);
   try { localStorage.removeItem(cacheKey()); } catch (e) { /* */ }
-  await api.logout(); me = null; cars = []; loaded = false;
-  $('feed').innerHTML = ''; showGate('login');
+  await api.logout(); signedOut();
 };
 $('mPass').onclick = () => { toggleMenu(false); askNewPassword(''); };
 $('nNo').onclick = () => $('ovPass').classList.remove('on');
@@ -559,7 +571,143 @@ $('passForm').addEventListener('submit', async e => {
   catch (err) { $('nErr').classList.remove('ok'); $('nErr').textContent = err.message; }
 });
 // al volver a la app (p. ej. desde otro dispositivo), refresca
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !draft) load(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !me || draft) return;
+  if (viewing) openGarage(viewing, true); else load();
+  refreshSocial();
+});
+
+/* ---------- amigos ---------- */
+function signedOut() {
+  me = null; cars = []; loaded = false; viewing = null; profile = undefined;
+  social = { friends: [], incoming: [], outgoing: [] }; badge();
+  $('ovFr').classList.remove('on'); $('vbar').hidden = true;
+  $('feed').innerHTML = ''; showGate('login');
+}
+function badge() {
+  const n = social.incoming.length;
+  $('mFrN').textContent = n || ''; $('mFrN').hidden = !n;
+  $('btnMenu').classList.toggle('dot', n > 0);
+  $('btnMenu').setAttribute('aria-label', n ? `Cuenta (${n} solicitud${n > 1 ? 'es' : ''} de amistad)` : 'Cuenta');
+}
+// Devuelve el error si no se pudo cargar (p. ej. falta ejecutar el SQL nuevo).
+async function refreshSocial() {
+  if (!me) return null;
+  try {
+    if (profile === undefined) profile = await api.myProfile(me.uid);
+    social = profile ? await api.friends(me.uid) : { friends: [], incoming: [], outgoing: [] };
+    badge();
+    return null;
+  } catch (e) { return e; }
+}
+const frMsg = (t, ok) => { $('frErr').textContent = t || ''; $('frErr').classList.toggle('ok', !!ok); };
+async function openFriends() {
+  toggleMenu(false); frMsg('');
+  $('frBody').innerHTML = '<p class="hint">Cargando…</p>';
+  $('ovFr').classList.add('on');
+  const err = await refreshSocial();
+  if (err) { $('frBody').innerHTML = ''; return frMsg(err.message); }
+  drawFriends();
+}
+function drawFriends(editName) {
+  const B = (a, t, pri) => `<button class="ghost sm${pri ? ' pri' : ''}" type="button" data-a="${a}">${t}</button>`;
+  const sec = (title, items, btns, empty) => {
+    if (!items.length && !empty) return '';
+    return `<h4>${title}${items.length ? `<small>${items.length}</small>` : ''}</h4>` + (items.length
+      ? `<ul class="frl">${items.map(it => `<li data-req="${esc(it.req)}" data-uid="${esc(it.uid)}" data-name="${esc(it.username)}"><b>@${esc(it.username)}</b><span>${btns}</span></li>`).join('')}</ul>`
+      : `<p class="hint">${empty}</p>`);
+  };
+  if (!profile || editName) {
+    $('frBody').innerHTML = `<form class="frf" id="frName">
+      <p class="hint">${profile ? 'Tus amigos seguirán siéndolo; solo cambia el nombre con el que te buscan.' : 'Para añadir amigos, elige primero tu nombre de usuario: es lo que tendrán que escribir para encontrarte.'}</p>
+      <label>Nombre de usuario<span class="frin"><i>@</i><input id="frNameI" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(profile?.username || '')}"></span></label>
+      <p class="hint">De 3 a 20 caracteres: letras minúsculas, números, punto o guion bajo.</p>
+      <div class="sfoot">${profile ? B('cancelName', 'Cancelar') : ''}<button class="add sk" type="submit"><span>Guardar</span></button></div></form>`;
+    setTimeout(() => $('frNameI')?.focus(), 50);
+    return;
+  }
+  $('frBody').innerHTML = `<p class="frme">Tu usuario: <b>@${esc(profile.username)}</b><button class="lnk" type="button" data-a="editName">Cambiar</button></p>
+    <form class="frf" id="frAdd"><label>Añadir amigo por su nombre de usuario<span class="frin"><i>@</i><input id="frAddI" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="21" placeholder="usuario"><button class="add sk" type="submit"><span>Enviar</span></button></span></label></form>
+    ${sec('Solicitudes recibidas', social.incoming, B('accept', 'Aceptar', true) + B('reject', 'Rechazar'))}
+    ${sec('Amigos', social.friends, B('view', 'Ver garaje', true) + B('unfriend', 'Eliminar'), 'Aún no tienes amigos. Pásales tu usuario o escribe el suyo arriba.')}
+    ${sec('Solicitudes enviadas', social.outgoing, B('cancel', 'Cancelar'))}`;
+}
+const cleanName = v => v.trim().toLowerCase().replace(/^@/, '');
+async function frRun(fn, okText) {
+  frMsg('');
+  $('frBody').querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    await fn();
+    const err = await refreshSocial(); if (err) throw err;
+    drawFriends();
+    if (okText) frMsg(okText, true);
+  } catch (e) {
+    $('frBody').querySelectorAll('button').forEach(b => b.disabled = false);
+    frMsg(e.message);
+  }
+}
+$('frBody').addEventListener('submit', e => {
+  e.preventDefault();
+  if (e.target.id === 'frName') {
+    const name = cleanName($('frNameI').value);
+    if (!/^[a-z0-9_.]{3,20}$/.test(name)) return frMsg('Nombre no válido: de 3 a 20 letras minúsculas, números, punto o guion bajo.');
+    if (name === profile?.username) return drawFriends();
+    frRun(async () => { profile = await api.setUsername(me.uid, name); }, `Listo: ahora eres @${name}.`);
+  } else if (e.target.id === 'frAdd') {
+    const name = cleanName($('frAddI').value);
+    if (!name) return;
+    if (name === profile.username) return frMsg('Ese eres tú.');
+    const known = [...social.friends, ...social.incoming, ...social.outgoing].find(x => x.username === name);
+    if (social.friends.includes(known)) return frMsg(`@${name} ya es tu amigo.`);
+    if (social.outgoing.includes(known)) return frMsg(`Ya le enviaste una solicitud a @${name}.`);
+    if (social.incoming.includes(known)) return frRun(() => api.acceptFriend(known.req), `@${name} ya te la había enviado: ahora sois amigos.`);
+    frRun(async () => {
+      const u = await api.findUser(name);
+      if (!u) throw new Error(`No hay ningún usuario @${name}. Revisa que esté bien escrito.`);
+      await api.requestFriend(u.id);
+    }, `Solicitud enviada a @${name}. Verás su garaje cuando la acepte.`);
+  }
+});
+$('frBody').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const li = b.closest('li'), it = li && { req: li.dataset.req, uid: li.dataset.uid, username: li.dataset.name };
+  switch (b.dataset.a) {
+    case 'editName': return drawFriends(true);
+    case 'cancelName': return drawFriends();
+    case 'accept': return frRun(() => api.acceptFriend(it.req), `Ahora tú y @${it.username} podéis ver vuestros garajes.`);
+    case 'reject': return frRun(() => api.removeFriend(it.req));
+    case 'cancel': return frRun(() => api.removeFriend(it.req));
+    case 'view': return openGarage(it);
+    case 'unfriend': {
+      const k = await ask(`¿Eliminar a @${it.username}?`, 'Dejaréis de ver el garaje del otro. Podéis volver a añadiros cuando queráis.', [['no', 'Cancelar'], ['yes', 'Eliminar', true]]);
+      if (k === 'yes') frRun(() => api.removeFriend(it.req), `@${it.username} ya no está en tus amigos.`);
+    }
+  }
+});
+$('frClose').onclick = () => $('ovFr').classList.remove('on');
+$('ovFr').addEventListener('click', e => { if (e.target === $('ovFr')) $('ovFr').classList.remove('on'); });
+$('mFriends').onclick = openFriends;
+
+async function openGarage(f, quiet) {
+  $('ovFr').classList.remove('on');
+  if (!quiet) note(`Cargando el garaje de @${f.username}…`, true);
+  try {
+    const rows = await api.list(f.uid);
+    await api.sign(rows.flatMap(r => r.photos || []));
+    if (quiet && viewing?.uid !== f.uid) return;
+    const fresh = viewing?.uid !== f.uid;
+    viewing = { uid: f.uid, username: f.username, cars: rows };
+    note('');
+    if (fresh) $('q').value = '';
+    render();
+    if (fresh) feed.scrollTop = 0;
+  } catch (e) { note('No se pudo abrir el garaje: ' + e.message); }
+}
+function closeGarage() {
+  if (!viewing) return;
+  viewing = null; $('q').value = ''; render(); feed.scrollTop = 0;
+}
+$('vBack').onclick = closeGarage;
 
 /* ---------- arranque ---------- */
 $('gateCar').innerHTML = CAR;
@@ -603,7 +751,7 @@ else {
   api.onAuth((u, ev) => {
     if (u && (ev === 'SIGNED_IN' || ev === 'PASSWORD_RECOVERY')) {
       enter(u).then(() => { if (ev === 'PASSWORD_RECOVERY') askNewPassword('Elige tu nueva contraseña.'); });
-    } else if (!u && me) { me = null; cars = []; loaded = false; $('feed').innerHTML = ''; showGate('login'); }
+    } else if (!u && me) signedOut();
   });
 }
 

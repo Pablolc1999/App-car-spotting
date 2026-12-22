@@ -30,6 +30,11 @@ Edita [`js/config.js`](js/config.js) y pon tu URL y tu clave `anon`/`publishable
 - **iPhone (Safari)**: Compartir → *Añadir a pantalla de inicio*.
 - **Android (Chrome)**: menú ⋮ → *Instalar app* o *Añadir a pantalla de inicio*.
 
+## Amigos
+Cada usuario elige un nombre de usuario (menú de cuenta → **Amigos**) y añade a otros escribiendo el suyo exacto. Cuando el otro acepta la solicitud, los dos pueden ver el garaje y las fotos del otro, sin poder editarlos ni borrarlos. Nadie puede ver la lista de usuarios: para encontrar a alguien hay que saber su nombre.
+
+Si tu proyecto de Supabase es anterior a esta función, vuelve a ejecutar [`supabase/schema.sql`](supabase/schema.sql) entero en el **SQL Editor**: añade las tablas `profiles` y `friendships` y las políticas nuevas sin tocar tus datos.
+
 ## Actualizar la app
 Cuando cambies archivos, sube `VERSION` en `sw.js` (`v1` → `v2`) para que los móviles descarguen la nueva versión.
 

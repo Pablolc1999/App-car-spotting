@@ -35,7 +35,7 @@ drop trigger if exists cars_touch on public.cars;
 create trigger cars_touch before update on public.cars
 for each row execute function public.touch_updated_at();
 
--- 2. Seguridad por filas: cada usuario solo ve y toca sus coches ---------------
+-- 2. Seguridad por filas: cada usuario solo toca sus coches (los amigos los ven: ver 6)
 alter table public.cars enable row level security;
 
 drop policy if exists "cars_select_own" on public.cars;
@@ -74,3 +74,91 @@ create policy "photos_update_own" on storage.objects for update to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "photos_delete_own" on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- 4. Perfiles: nombre de usuario con el que te encuentran tus amigos ------------
+-- Solo ves tu perfil y el de quienes tienen una solicitud o amistad contigo; para
+-- buscar a alguien hay que escribir su nombre exacto (find_profile), así nadie puede
+-- listar a todos los usuarios.
+create table if not exists public.profiles (
+  id          uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  username    text not null unique check (username ~ '^[a-z0-9_.]{3,20}$'),
+  created_at  timestamptz not null default now()
+);
+
+-- 5. Amistades: una fila por pareja; 'pending' hasta que el invitado acepta -----
+create table if not exists public.friendships (
+  id          uuid primary key default gen_random_uuid(),
+  requester   uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  addressee   uuid not null references public.profiles (id) on delete cascade,
+  status      text not null default 'pending' check (status in ('pending', 'accepted')),
+  created_at  timestamptz not null default now(),
+  check (requester <> addressee)
+);
+create unique index if not exists friendships_pair on public.friendships (least(requester, addressee), greatest(requester, addressee));
+create index if not exists friendships_addressee_idx on public.friendships (addressee);
+
+alter table public.profiles enable row level security;
+alter table public.friendships enable row level security;
+
+drop policy if exists "profiles_select" on public.profiles;
+drop policy if exists "profiles_insert_own" on public.profiles;
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_select" on public.profiles for select to authenticated
+  using (id = (select auth.uid()) or exists (
+    select 1 from public.friendships f
+    where (f.requester = (select auth.uid()) and f.addressee = profiles.id)
+       or (f.addressee = (select auth.uid()) and f.requester = profiles.id)));
+create policy "profiles_insert_own" on public.profiles for insert to authenticated
+  with check (id = (select auth.uid()));
+create policy "profiles_update_own" on public.profiles for update to authenticated
+  using (id = (select auth.uid())) with check (id = (select auth.uid()));
+
+-- Se envía, se ve y se borra (rechazar, cancelar o dejar de ser amigos) con políticas;
+-- aceptar solo se puede con accept_friend, para que nadie cambie a quién apunta la fila.
+drop policy if exists "friendships_select" on public.friendships;
+drop policy if exists "friendships_insert" on public.friendships;
+drop policy if exists "friendships_delete" on public.friendships;
+create policy "friendships_select" on public.friendships for select to authenticated
+  using ((select auth.uid()) in (requester, addressee));
+create policy "friendships_insert" on public.friendships for insert to authenticated
+  with check (requester = (select auth.uid()) and status = 'pending');
+create policy "friendships_delete" on public.friendships for delete to authenticated
+  using ((select auth.uid()) in (requester, addressee));
+
+create or replace function public.find_profile(name text)
+returns table (id uuid, username text)
+language sql stable security definer set search_path = '' as $$
+  select p.id, p.username from public.profiles p where p.username = lower(trim(name));
+$$;
+
+create or replace function public.accept_friend(req uuid) returns void
+language sql security definer set search_path = '' as $$
+  update public.friendships set status = 'accepted'
+  where id = req and addressee = (select auth.uid()) and status = 'pending';
+$$;
+
+-- ¿Es "other" (id en texto) amigo aceptado del usuario actual?
+create or replace function public.is_friend(other text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.friendships f
+    where f.status = 'accepted'
+      and ((f.requester = (select auth.uid()) and f.addressee::text = other)
+        or (f.addressee = (select auth.uid()) and f.requester::text = other)));
+$$;
+
+revoke execute on function public.find_profile(text) from public, anon;
+revoke execute on function public.accept_friend(uuid) from public, anon;
+revoke execute on function public.is_friend(text) from public, anon;
+grant execute on function public.find_profile(text) to authenticated;
+grant execute on function public.accept_friend(uuid) to authenticated;
+grant execute on function public.is_friend(text) to authenticated;
+
+-- 6. Los amigos pueden VER (no tocar) tus coches y tus fotos ----------------------
+drop policy if exists "cars_select_friends" on public.cars;
+create policy "cars_select_friends" on public.cars for select to authenticated
+  using (public.is_friend(user_id::text));
+
+drop policy if exists "photos_select_friends" on storage.objects;
+create policy "photos_select_friends" on storage.objects for select to authenticated
+  using (bucket_id = 'photos' and public.is_friend((storage.foldername(name))[1]));

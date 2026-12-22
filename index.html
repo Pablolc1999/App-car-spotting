@@ -28,6 +28,7 @@
     </button>
     <div class="menu" id="menu">
       <p id="who"></p>
+      <button type="button" id="mFriends">Amigos<span class="badge" id="mFrN" hidden></span></button>
       <button type="button" id="mRefresh">Recargar datos</button>
       <button type="button" id="mPass">Cambiar contraseña</button>
       <button type="button" id="mOut">Cerrar sesión</button>
@@ -41,6 +42,7 @@
       <input class="search" id="q" type="search" placeholder="Buscar marca, modelo o lugar" aria-label="Buscar">
     </div>
   </header>
+  <div class="vbar" id="vbar" hidden><span id="vbarT"></span><button class="ghost" type="button" id="vBack">← Mi garaje</button></div>
   <div class="note" id="note" role="status"></div>
   <main class="feed" id="feed" tabindex="0" aria-label="Coches avistados">
     <div class="empty"><p>Cargando tu garaje…</p></div>
@@ -136,6 +138,16 @@
       <button class="add sk" type="submit"><span>Guardar</span></button>
     </div>
   </form>
+</div>
+
+<!-- Amigos -->
+<div class="ov" id="ovFr" role="dialog" aria-modal="true" aria-labelledby="frTitle">
+  <div class="sheet">
+    <h3 id="frTitle">Amigos</h3>
+    <div id="frBody"></div>
+    <p class="err" id="frErr" role="alert"></p>
+    <div class="sfoot"><button class="ghost" type="button" id="frClose">Cerrar</button></div>
+  </div>
 </div>
 
 <div class="ac" id="acList" role="listbox" hidden></div>
